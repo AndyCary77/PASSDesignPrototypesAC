@@ -1123,3 +1123,340 @@
   color: var(--greyscale-2-grey-20);
   cursor: pointer;
 }
+
+/* ── Read-only form view (FormView.jsx) ──────────────────────────
+   Opened from Consent ("Preview the form") or Record ("View form").
+   Slides up over the flow as a modal; the record clock keeps running
+   underneath because the step never changes. */
+.cb-modal-slide {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  transform: translateY(100%);
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.cb-modal-slide.cb-modal-active { transform: translateY(0); }
+
+/* Consent's entry point: a quiet text link, not a third button — previewing
+   is optional, starting the recording is the point of the screen. */
+.cb-preview-form-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 20px 4px;
+  padding: 10px 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: Barlow, sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--brand-purple-6-purple-4);
+}
+.cb-preview-form-link:hover { text-decoration: underline; }
+
+/* The recording bar — full width, directly under the header, the whole
+   bar is the tap target (48px tall). Dark red keeps white text at AA. */
+.cb-recbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: none;
+  background: var(--rag-red-red-overdue-dark);
+  color: #fff;
+  cursor: pointer;
+  font-family: Barlow, sans-serif;
+  text-align: left;
+}
+.cb-recbar-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  flex-shrink: 0;
+  animation: cbPulse 1.2s ease-in-out infinite;
+}
+.cb-recbar-text { flex: 1; font-size: 16px; font-weight: 600; }
+.cb-recbar-time { font-variant-numeric: tabular-nums; font-weight: 700; }
+.cb-recbar-return {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 15px;
+  font-weight: 700;
+}
+/* Time-limit warning: same amber family as .cb-limit-banner. Dark text on
+   the tint (white on amber wouldn't pass contrast). */
+.cb-recbar--warn {
+  background: #f7f4ee;
+  color: #000;
+  border-bottom: 1px solid #d59934;
+}
+.cb-recbar--warn .cb-recbar-dot { background: #d59934; }
+
+/* Document switcher — only when a recording covers several documents. */
+.cb-fv-tabs {
+  flex-shrink: 0;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 12px 16px;
+  background: #fff;
+  border-bottom: 1px solid var(--ui-purple-5-languid-lavendar);
+  scrollbar-width: none;
+}
+.cb-fv-tabs::-webkit-scrollbar { display: none; }
+.cb-fv-tab {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-purple-5-languid-lavendar);
+  background: #fff;
+  cursor: pointer;
+  font-family: Barlow, sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--greyscale-2-grey-20);
+  white-space: nowrap;
+}
+.cb-fv-tab.on {
+  background: var(--brand-purple-6-purple-4);
+  border-color: var(--brand-purple-6-purple-4);
+  color: #fff;
+}
+
+/* ── PASS assessment screen, mirrored (FormView.jsx) ─────────────
+   Two sources, deliberately:
+   - the app's native chrome (header, Review date row, section bar, Save
+     footer) follows the live iOS app screenshot;
+   - everything inside the form (.pf-fields) copies the computed styles of
+     the live assessment web view at phone width (pen.passgenius.com,
+     390px) — the app renders that same web view. Font, colours and
+     spacing are the live values, NOT this prototype's design system, so
+     what devs see here is what ships today. Known live issue kept as-is:
+     field labels (#a7a599) and help text (#9a99a7) on white fall below
+     WCAG AA contrast. */
+.pf-screen { background: #fff; position: relative; }
+
+.pf-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 16px 12px;
+  background: #6d1b98;
+  color: #fff;
+}
+.pf-close {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  cursor: pointer;
+}
+.pf-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: Barlow, sans-serif;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.pf-viewonly {
+  flex-shrink: 0;
+  padding: 8px 16px;
+  background: var(--ui-purple-7-lightest-lavendar);
+  border-bottom: 1px solid var(--ui-purple-5-languid-lavendar);
+  font-family: Barlow, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--greyscale-2-grey-20);
+}
+
+.pf-scroll { flex: 1; overflow-y: auto; position: relative; background: #fff; }
+
+/* Review date row */
+.pf-review {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  min-height: 54px;
+  background: #fff;
+  border-bottom: 1px solid #e3dfea;
+  font-family: Barlow, sans-serif;
+  font-size: 16px;
+}
+.pf-review-label { color: #5a5967; }
+.pf-review-value { color: #222; flex: 1; }
+.pf-review-na { color: #9a26d6; font-size: 14px; font-weight: 600; margin-right: 14px; }
+.pf-review-cal { display: flex; color: #5a5967; }
+
+/* Purple section bar + its dropdown */
+.pf-picker { position: relative; z-index: 3; }
+.pf-picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 16px 10px 14px;
+  border: none;
+  background: #6d1b98;
+  color: #fff;
+  cursor: pointer;
+  text-align: left;
+  font-family: Barlow, sans-serif;
+  font-size: 22px;
+  font-weight: 400;
+}
+.pf-picker-name { flex: 1; min-width: 0; }
+.pf-picker-scrim { position: fixed; inset: 0; z-index: 0; }
+.pf-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  z-index: 1;
+  max-height: 420px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  background: #fff;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  border-radius: 0 0 4px 4px;
+  box-shadow: 0 6px 12px rgba(0, 0, 0, 0.175);
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+.pf-menu-list { list-style: none; margin: 0; padding: 0; }
+.pf-menu-group,
+.pf-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 14px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  font-size: 15px;
+  color: #333;
+}
+.pf-menu-item { padding-left: 38px; }
+.pf-menu-item.flat { padding-left: 14px; }
+.pf-menu-item.selected { background: #6d1b98; color: #fff; }
+
+/* Fields — live web view values */
+.pf-fields {
+  padding: 10px 10px 24px;
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  color: #5a5967;
+}
+.pf-group { margin-bottom: 15px; }
+.pf-label { display: block; margin: 0 0 5px; font-size: 14px; font-weight: 400; color: #a7a599; }
+.pf-help {
+  display: block;
+  margin: 5px 0 10px;
+  font-size: 14px;
+  color: #9a99a7;
+  /* The live prompts use runs of dots as print-style answer lines; they
+     overflow a phone's width live. Wrapping anywhere keeps them on screen
+     without changing a character. */
+  overflow-wrap: anywhere;
+}
+.pf-input {
+  position: relative;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 6px 12px;
+  background: #fff;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.075);
+}
+.pf-input--date { display: flex; align-items: center; justify-content: flex-end; color: #333; }
+.pf-input--date svg { width: 16px; height: 16px; }
+.pf-textarea { height: auto; min-height: 54px; }
+.pf-placeholder { color: #999; }
+.pf-select { box-shadow: none; }
+.pf-caret {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  margin-top: -2px;
+  border-top: 4px solid #333;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+}
+.pf-option { display: inline-flex; align-items: center; margin: 0 10px 5px 0; color: #5a5967; }
+.pf-check,
+.pf-radio {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin-right: 13px;
+  border: 2px solid #958cae;
+  background: #fff;
+}
+.pf-check { border-radius: 2px; }
+.pf-radio { border-radius: 50%; }
+.pf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25em;
+  padding: 6px 12px;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.pf-btn--add { background: #fff; border: 1px solid #ccc; color: #333; }
+.pf-btn--image { gap: 0.5em; margin-top: 14px; background: #6d1b98; border: 1px solid #5d1782; color: #fff; }
+.pf-heading { margin: 5px 0; font-size: 16.1px; line-height: 17.71px; font-weight: 700; color: #5a5967; }
+/* Rich text sits in a padded column live (col-xs-12), so it's indented
+   15px further than the fields around it. */
+.pf-rich { padding: 0 15px; overflow-wrap: anywhere; }
+.pf-rich h2 { margin: 20px 0 10px; font-size: 30px; line-height: 33px; font-weight: 500; color: #5a5967; }
+.pf-rich h3 { margin: 20px 0 10px; font-size: 24px; line-height: 26.4px; font-weight: 500; color: #5a5967; }
+.pf-rich p { margin: 0 0 10px; font-size: 14px; line-height: 20px; color: #5a5967; }
+.pf-unmocked { margin: 6px 0; font-size: 14px; font-style: italic; color: #737373; }
+
+/* Live footer: white strip, disabled Save pill on the right */
+.pf-footer {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px 14px;
+  background: #fff;
+  border-top: 1px solid #e3dfea;
+}
+.pf-save {
+  padding: 9px 24px;
+  border: none;
+  border-radius: 999px;
+  background: #f2f1f4;
+  color: #bdbbc4;
+  font-family: Barlow, sans-serif;
+  font-size: 16px;
+  font-weight: 500;
+}

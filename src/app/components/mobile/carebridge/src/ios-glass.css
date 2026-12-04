@@ -59,6 +59,8 @@
 [data-platform="ios"] .cb-record-body { padding-bottom: 112px; }
 /* Review has three controls stacked, so it needs more. */
 [data-platform="ios"] .cb-screen:has(.cb-footer-stack) .cb-body { padding-bottom: 214px; }
+/* Record now stacks "View form" above Pause. */
+[data-platform="ios"] .cb-screen:has(.cb-footer-stack) .cb-record-body { padding-bottom: 160px; }
 
 /* Buttons in the footer: full capsule, min 48 (shared .round-btn), keep the
    shared prominent treatment. The destructive End button gets the same

@@ -7,6 +7,7 @@ import AssessmentHeroIcon from '../../assets/AssessmentHeroIcon'
 import { usePlatform } from '../../assets/platform'
 import { addRecording } from '../../assets/recordings'
 import { handleSystemBack, useBackHandler } from '../../assets/backStack'
+import FormView from './FormView'
 // Same photo as the web app's Arthur Barrington (src/app/data/customers.ts'
 // `photo: arthurPhoto`) and mobile/customer-documents' own Arthur — all
 // three prototypes show the same person.
@@ -76,6 +77,13 @@ const UsersIcon = ({ size = 18 }) => (
 )
 // Filled, to sit with the other filled icons in the Consent list (Shield /
 // Stop / Lock) — ClockIcon below is the outlined one used in the limit banners.
+const FormIcon = ({ size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M7 3h7l5 5v12a1 1 0 01-1 1H7a1 1 0 01-1-1V4a1 1 0 011-1z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/>
+    <path d="M14 3v5h5M9 13h6M9 17h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>
+)
+
 const ClockFilledIcon = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
     <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm4.2 14.2L11 13V7h1.5v5.2l4.5 2.7-.8 1.3z"/>
@@ -206,21 +214,28 @@ const TEMPLATES = [
       { name: 'How to support with moving and handling?', fields: 17, target: 5 },
       { name: 'COSHH Assessment', fields: 1, target: 0 },
     ] },
+  // Sections mirror the live PASS template exactly (see carePlanForm.js,
+  // transcribed from PASS); `fields` = answerable fields in each (rich text
+  // and headings excluded).
   { id: 'careplan', name: 'Customer Care and Support Plan', short: 'Care & Support Plan', created: '30/12/2026',
     sections: [
-      { group: 'Hospital passport', name: 'Personal details', fields: 12 },
-      { group: 'Hospital passport', name: 'Section 1 · Profile and background', fields: 14 },
-      { group: 'Care plan', name: 'Section 2 · Personal care and daily routine', fields: 22 },
-      { group: 'Care plan', name: 'Section 3 · Activities, exercise and socialising', fields: 16 },
-      { group: 'Care plan', name: 'Section 4 · Nutrition and hydration', fields: 18 },
-      { group: 'Care plan', name: 'Section 5 · Mobility', fields: 20 },
-      { group: 'Care plan', name: 'Section 6 · Health and medication', fields: 24, target: 21 },
-      { group: 'Care plan', name: 'Section 7 · Domestic and financial support', fields: 15, target: 10 },
-      { group: 'Care plan', name: 'Section 8 · Additional support', fields: 12 },
-      { group: 'Assessments', name: 'Needs assessment', fields: 18 },
-      { group: 'Assessments', name: 'Moving and positioning assessment', fields: 14 },
-      { group: 'Assessments', name: 'Companionship / home help / financial assessment', fields: 16, target: 11 },
-      { group: 'Assessments', name: 'Home environment assessment', fields: 12, target: 8 },
+      { group: 'Hospital passport', name: 'Personal details', fields: 21 },
+      { group: 'Hospital passport', name: 'Section 1 - Profile and background', fields: 1 },
+      { group: 'Hospital passport', name: 'Agreed Activities', fields: 1 },
+      { group: 'Care plan', name: 'Section 2 - Personal care', fields: 1 },
+      { group: 'Care plan', name: 'Section 3 - Activities, exercise and socialising', fields: 1 },
+      { group: 'Care plan', name: 'Section 4 - Nutrition and hydration', fields: 1 },
+      { group: 'Care plan', name: 'Section 5 - Mobility', fields: 1 },
+      { group: 'Care plan', name: 'Section 6 - Health and medication', fields: 6, target: 5 },
+      { group: 'Care plan', name: 'Section 7 - Domestic support', fields: 1 },
+      { group: 'Care plan', name: 'Section 8 - Financial support', fields: 1 },
+      { group: 'Care plan', name: 'Section 9 - Live in care', fields: 5, target: 1 },
+      { group: 'Care plan', name: 'Section 10 - Additional support', fields: 1 },
+      { group: 'Assessments', name: 'Needs assessment', fields: 25, target: 18 },
+      { group: 'Assessments', name: 'Moving and positioning assessment', fields: 15, target: 11 },
+      { group: 'Assessments', name: 'Companionship/home help/financial assessment', fields: 12, target: 8 },
+      { group: 'Assessments', name: 'Home environment assessment', fields: 4, target: 2 },
+      { group: 'Assessments', name: 'RAG rating assessment', fields: 12 },
     ] },
   { id: 'consent-care', name: 'Consent to Care', short: 'Consent to Care', created: '20/12/2026',
     sections: [
@@ -560,7 +575,7 @@ function TemplateScreen({ customer, onBack, onPick }) {
 
 // ─── Screen 3: consent ───────────────────────────────────────
 
-function ConsentScreen({ customer, template, docsLabel, consent, setConsent, limits, lowStorage, onBack, onStart }) {
+function ConsentScreen({ customer, template, docsLabel, docCount, consent, setConsent, limits, lowStorage, onBack, onStart, onPreviewForm }) {
   const first = customer?.name.split(' ')[0] || 'the customer'
   const [platform] = usePlatform()
   const [micTest, setMicTest] = useState('idle') // idle | testing | ok
@@ -607,6 +622,14 @@ function ConsentScreen({ customer, template, docsLabel, consent, setConsent, lim
           drafts the {docsLabel} once it's uploaded — so you can focus on {first}, not
           paperwork.
         </div>
+
+        {/* Lets a newer carer skim the questions before pressing record —
+            arguably more useful than reading them mid-conversation. Same
+            read-only view as Record's "View form", minus the recording bar. */}
+        <button type="button" className="cb-preview-form-link" onClick={onPreviewForm}>
+          <FormIcon size={18} />
+          {docCount > 1 ? `Preview the ${docCount} forms` : 'Preview the form'}
+        </button>
 
         <div className="cb-consent-points">
           <div className="cb-cpoint">
@@ -711,7 +734,7 @@ function ConsentScreen({ customer, template, docsLabel, consent, setConsent, lim
 
 // ─── Screen 4: recording — "set it down and ignore it" ───────
 
-function RecordScreen({ customer, template, docsLabel, seconds, states, limits, onEnd, onLock }) {
+function RecordScreen({ customer, template, docsLabel, docCount, seconds, states, limits, onEnd, onLock, onViewForm }) {
   const first = customer?.name.split(' ')[0] || 'the customer'
   const [platform] = usePlatform()
   const totalFields = sumFields(states, 'fields')
@@ -773,7 +796,13 @@ function RecordScreen({ customer, template, docsLabel, seconds, states, limits, 
             : 'Keeps recording through screen lock and calls — tap to preview'}
         </button>
       </div>
-      <div className="cb-footer">
+      {/* "View form" sits above Pause as the secondary action — it's the
+          thing you might reach for mid-conversation, Pause the thing you
+          reach for when the conversation stops. */}
+      <div className="cb-footer cb-footer-stack">
+        <button className="round-btn secondary-btn cb-full-btn" onClick={onViewForm}>
+          <FormIcon size={18} /> {docCount > 1 ? `View forms (${docCount})` : 'View form'}
+        </button>
         <button className="round-btn cb-end-btn cb-full-btn" onClick={onEnd}>
           <PauseIcon size={18} /> Pause recording
         </button>
@@ -1068,6 +1097,14 @@ export default function App() {
   // rather than the consent checkbox re-surfaced and unticked. This one
   // needs a Cancel path back to Review rather than always resolving forward.
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  // Read-only form view (FormView.jsx), opened from Consent ("Preview the
+  // form") or Record ("View form"). `formMounted` stays true once opened so
+  // scroll position / open sections survive closing and reopening —
+  // `formOpen` only drives the slide.
+  const [formOpen, setFormOpen] = useState(false)
+  const [formMounted, setFormMounted] = useState(false)
+  const openForm = () => { setFormMounted(true); setFormOpen(true) }
+  const closeForm = () => setFormOpen(false)
   const [entering] = useState(() =>
     new URLSearchParams(window.location.search).get('transition') === '1'
   )
@@ -1086,6 +1123,7 @@ export default function App() {
     if (step === 'record' && seconds >= limits.maxSeconds) {
       setLocked(false)
       setBackgrounded(false)
+      setFormOpen(false)
       setLimitReached(true)
       setStep('review')
     }
@@ -1151,8 +1189,11 @@ export default function App() {
   // Account, which has no relation to how this recording began.
   const entryPointHref = deepLink ? '../customer-documents/' : '../account/'
 
-  const pickCustomer = (c) => { setCustomer(c); setTemplate(null); setExtraTemplates([]); setConsent(false); setSeconds(0); setLimitReached(false); setTitle(''); setStep('template') }
-  const pickTemplate = (t) => { setTemplate(t); setExtraTemplates([]); setConsent(false); setSeconds(0); setLimitReached(false); setTitle(''); setStep('consent') }
+  // A different document set means a different form: drop the kept-alive
+  // view so it doesn't reopen on the previous document's scroll position.
+  const resetForm = () => { setFormOpen(false); setFormMounted(false) }
+  const pickCustomer = (c) => { resetForm(); setCustomer(c); setTemplate(null); setExtraTemplates([]); setConsent(false); setSeconds(0); setLimitReached(false); setTitle(''); setStep('template') }
+  const pickTemplate = (t) => { resetForm(); setTemplate(t); setExtraTemplates([]); setConsent(false); setSeconds(0); setLimitReached(false); setTitle(''); setStep('consent') }
   // No blocking "uploading" modal — the app can't rely on a user staying put
   // for one, especially on a poor connection. Write the recording as queued
   // and leave immediately; the Recordings list on the far end is the
@@ -1168,6 +1209,9 @@ export default function App() {
   // fallback for when there's nothing overlaid.
   useBackHandler(backgrounded, () => {})         // already at the home screen
   useBackHandler(locked, () => setLocked(false))
+  // Back closes the form and returns to whatever's underneath (record or
+  // consent) — never backgrounds the app from here.
+  useBackHandler(formOpen, closeForm)
 
   const systemBack = () => handleSystemBack(() => {
     if (step === 'review') { if (!limitReached) setStep('record'); return }
@@ -1214,7 +1258,7 @@ export default function App() {
             </div>
             <div className="cb-track-item" style={{ width: `${100 / STEPS.length}%` }}>
               <ConsentScreen
-                customer={customer} template={template} docsLabel={docsLabel}
+                customer={customer} template={template} docsLabel={docsLabel} docCount={allTemplates.length}
                 consent={consent} setConsent={setConsent} limits={limits} lowStorage={lowStorage}
                 // A deep-linked visit never went through Customer/Template
                 // (those steps only exist to make the choices the picker
@@ -1222,15 +1266,28 @@ export default function App() {
                 // exit straight to the entry point, not reveal them.
                 onBack={() => { if (deepLink) { window.location.href = entryPointHref } else { setStep('template') } }}
                 onStart={() => setStep('record')}
+                onPreviewForm={openForm}
               />
             </div>
             <div className="cb-track-item" style={{ width: `${100 / STEPS.length}%` }}>
-              <RecordScreen customer={customer} template={template} docsLabel={docsLabel} seconds={seconds} states={recStates} limits={limits} onEnd={() => { setLocked(false); setStep('review') }} onLock={() => setLocked(true)} />
+              <RecordScreen customer={customer} template={template} docsLabel={docsLabel} docCount={allTemplates.length} onViewForm={openForm} seconds={seconds} states={recStates} limits={limits} onEnd={() => { setLocked(false); setStep('review') }} onLock={() => setLocked(true)} />
             </div>
             <div className="cb-track-item" style={{ width: `${100 / STEPS.length}%` }}>
               <ReviewScreen customer={customer} template={template} seconds={seconds} states={finalStates} title={title} setTitle={setTitle} limitReached={limitReached} maxSeconds={limits.maxSeconds} onResume={() => setStep('record')} onFinish={finish} onDelete={() => setConfirmingDelete(true)} />
             </div>
           </div>
+
+          {formMounted && (step === 'consent' || step === 'record') && (
+            <div className={`cb-modal-slide${formOpen ? ' cb-modal-active' : ''}`} aria-hidden={!formOpen} inert={!formOpen ? '' : undefined}>
+              <FormView
+                docs={allTemplates}
+                customer={customer}
+                recording={step === 'record' ? { seconds, remaining: warnRemaining } : null}
+                fmt={fmt}
+                onClose={closeForm}
+              />
+            </div>
+          )}
 
           {locked && step === 'record' && (
             <LockScreen customer={customer} seconds={seconds} remaining={warnRemaining} onUnlock={() => setLocked(false)} />
