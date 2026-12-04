@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import StatusBar from '../../assets/StatusBar'
+import BottomSheet from '../../assets/BottomSheet'
 import { formFor } from './formPreviews'
 
 // ─── Read-only form view ─────────────────────────────────────
@@ -40,6 +41,16 @@ const ChevronDown = ({ size = 20 }) => (
 const ChevronUp = ({ size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path d="m18 15-6-6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>
+)
+const EyeIcon = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>
+  </svg>
+)
+const TickIcon = () => (
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"/>
   </svg>
 )
 const ReturnIcon = () => (
@@ -263,7 +274,13 @@ function DocumentForm({ doc, first, scrollRef }) {
 export default function FormView({ docs, customer, recording, fmt, onClose }) {
   const first = customer?.name.split(' ')[0] || 'the customer'
   const [docIdx, setDocIdx] = useState(0)
+  const [picking, setPicking] = useState(false)
   const scrollRef = useRef(null)
+  const chooseDoc = (i) => {
+    setDocIdx(i)
+    setPicking(false)
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }
   if (!docs.length) return null
   const doc = docs[docIdx] || docs[0]
   return (
@@ -283,29 +300,32 @@ export default function FormView({ docs, customer, recording, fmt, onClose }) {
       {recording && (
         <RecordingBar seconds={recording.seconds} remaining={recording.remaining} fmt={fmt} onReturn={onClose} />
       )}
+      {/* One line: an eye icon (the familiar "viewing, not editing" glyph,
+          as in Google Docs' Viewing mode — a lock would read as a
+          permissions problem) plus a bold lead word to scan, then the why. */}
       <div className="pf-viewonly">
-        {recording
-          ? 'View only — Assessment Hero fills this in from the recording.'
-          : 'Preview only — Assessment Hero fills this in from the recording.'}
+        <EyeIcon />
+        <span className="pf-viewonly-text">
+          <strong>{recording ? 'View only' : 'Preview only'}</strong> · Assessment Hero fills this in
+        </span>
       </div>
 
-      {/* Peers, not a hierarchy — a chip row rather than a list to drill
-          into. Only when the recording covers more than one document. */}
+      {/* Which form — only when the recording covers more than one. A
+          recording can link up to 12 documents (customer-documents'
+          MAX_ASSESSMENT_HERO_DOCUMENTS), far more than a chip row can show,
+          so: one row with an "n of N" count, which
+          opens a bottom sheet listing every form in full. Same control for 2
+          forms as for 12, so there's one thing to learn. Deliberately white,
+          not purple, so it reads as a different level from the purple
+          section dropdown below it: which form, then which section. */}
       {docs.length > 1 && (
-        <div className="cb-fv-tabs" role="tablist" aria-label="Documents in this recording">
-          {docs.map((d, i) => (
-            <button
-              key={d.id}
-              type="button"
-              role="tab"
-              aria-selected={i === docIdx}
-              className={`cb-fv-tab${i === docIdx ? ' on' : ''}`}
-              onClick={() => { setDocIdx(i); if (scrollRef.current) scrollRef.current.scrollTop = 0 }}
-            >
-              {d.short || d.name}
-            </button>
-          ))}
-        </div>
+        <button type="button" className="pf-docpick" aria-haspopup="dialog" onClick={() => setPicking(true)}>
+          {/* The form's name is already the header title, so this row only
+              says where you are in the set — one compact line, not a
+              second copy of the title. */}
+          <span className="pf-docpick-label">Form {docIdx + 1} of {docs.length}</span>
+          <span className="pf-docpick-change">Change form <ChevronDown size={18} /></span>
+        </button>
       )}
 
       <div className="pf-scroll" ref={scrollRef}>
@@ -316,6 +336,26 @@ export default function FormView({ docs, customer, recording, fmt, onClose }) {
           </div>
         ))}
       </div>
+
+      {picking && (
+        <BottomSheet title="Choose a form" variant="auto" onClose={() => setPicking(false)}>
+          <ul className="pf-docsheet">
+            {docs.map((d, i) => (
+              <li key={d.id}>
+                <button
+                  type="button"
+                  className={`pf-docsheet-row${i === docIdx ? ' selected' : ''}`}
+                  aria-current={i === docIdx ? 'true' : undefined}
+                  onClick={() => chooseDoc(i)}
+                >
+                  <span className="pf-docsheet-name">{d.name}</span>
+                  {i === docIdx && <span className="pf-docsheet-tick"><TickIcon /></span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </BottomSheet>
+      )}
 
       {/* Live footer, as-is: Save is disabled until something changes —
           and in this view nothing can. */}

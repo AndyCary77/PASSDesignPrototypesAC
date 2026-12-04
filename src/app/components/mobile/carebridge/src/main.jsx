@@ -9,6 +9,7 @@ import '../../assets/colors.css'
 import '../../assets/main.css'
 import '../../assets/mobile.css'
 import '../../assets/mobile-account.css'
+import '../../assets/bottom-sheet.css'
 import './carebridge.css'
 // Last, so it can override the app's own styles — this is the platform
 // override layer, and several of its rules are single-class.

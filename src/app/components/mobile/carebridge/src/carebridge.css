@@ -1198,37 +1198,65 @@
 }
 .cb-recbar--warn .cb-recbar-dot { background: #d59934; }
 
-/* Document switcher — only when a recording covers several documents. */
-.cb-fv-tabs {
+/* Form selector — only when a recording covers several documents (up to
+   12). One white row, "Form n of N" and "Change form", opening a bottom
+   sheet that lists every form in full (FormView.jsx). */
+.pf-docpick {
   flex-shrink: 0;
   display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 12px 16px;
-  background: #fff;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 16px;
+  border: none;
   border-bottom: 1px solid var(--ui-purple-5-languid-lavendar);
-  scrollbar-width: none;
-}
-.cb-fv-tabs::-webkit-scrollbar { display: none; }
-.cb-fv-tab {
-  flex-shrink: 0;
-  min-height: 36px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--ui-purple-5-languid-lavendar);
   background: #fff;
   cursor: pointer;
+  text-align: left;
   font-family: Barlow, sans-serif;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--greyscale-2-grey-20);
-  white-space: nowrap;
 }
-.cb-fv-tab.on {
-  background: var(--brand-purple-6-purple-4);
-  border-color: var(--brand-purple-6-purple-4);
-  color: #fff;
+.pf-docpick-label { font-size: 16px; font-weight: 600; color: #222; }
+.pf-docpick-change {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--brand-purple-6-purple-4);
 }
+
+/* The sheet's list: full names on their own lines, tick on the current one. */
+.pf-docsheet {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0 24px;
+  overflow-y: auto;
+  background: #fff;
+}
+.pf-docsheet-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 20px;
+  border: none;
+  border-bottom: 1px solid var(--ui-purple-6-lavendar-grey);
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  font-family: Barlow, sans-serif;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: #222;
+}
+.pf-docsheet-row.selected { font-weight: 700; color: var(--brand-purple-6-purple-4); }
+.pf-docsheet-name { flex: 1; min-width: 0; }
+.pf-docsheet-tick { display: flex; color: var(--brand-purple-6-purple-4); }
 
 /* ── PASS assessment screen, mirrored (FormView.jsx) ─────────────
    Two sources, deliberately:
@@ -1277,6 +1305,9 @@
 
 .pf-viewonly {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 8px 16px;
   background: var(--ui-purple-7-lightest-lavendar);
   border-bottom: 1px solid var(--ui-purple-5-languid-lavendar);
@@ -1285,6 +1316,11 @@
   font-weight: 500;
   color: var(--greyscale-2-grey-20);
 }
+.pf-viewonly svg { flex-shrink: 0; color: var(--brand-purple-6-purple-4); }
+/* Fits one line on a 375pt phone; ellipsis only as a safety net on
+   narrower screens or larger text sizes. */
+.pf-viewonly-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pf-viewonly-text strong { font-weight: 700; color: #222; }
 
 .pf-scroll { flex: 1; overflow-y: auto; position: relative; background: #fff; }
 
