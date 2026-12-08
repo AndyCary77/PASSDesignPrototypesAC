@@ -2,8 +2,8 @@ import { resolveRecording, revertFieldUpdate, revertSectionUpdate, type Assessme
 import { CUSTOMER_FILES } from '../../../data/customerFiles';
 import type { UpdateSource } from './UpdateDocumentBanner';
 import {
-  parseSourceDate, resolveCandidates, sortOldestFirst,
-  type ConflictValue, type Removal, type SourceExtract, type SourceMeta, type SourceRef,
+  mergeCandidates, parseSourceDate,
+  type Candidate, type FieldConflict, type SourceExtract, type SourceMeta, type SourceRef,
 } from './sourceMerge';
 
 // Simulates "Update document" on a finished Customer Care and Support Plan: given a recording or a file, work out
@@ -24,11 +24,10 @@ interface SectionEdit {
   /** The passage in the file this came from. Files only. */
   extract?: FileExtract;
   /**
-   * Something this source shows is no longer right. If `text` is in the section when this runs (because an earlier
-   * source put it there), it is taken out — visibly, with the reason — before `edit` is applied. `fromKey` is the
-   * source that said it, as `file:<id>` or `recording:<id>`.
+   * A statement in this edit (`own`) that contradicts something another source says (`theirs`, from `fromKey`, as
+   * `file:<id>` or `recording:<id>`), or that was already in the section. When both end up in the section, the newer one stays and the other is recorded as a conflict for the reviewer (AIOP-26206).
    */
-  removes?: { text: string; fromKey: string; reason: string };
+  contradicts?: { own: string; theirs: string; fromKey: string };
   /** Lines of the source recording's transcript this came from — powers Check transcript. Recordings only. */
   sourceLines?: TranscriptReference[];
 }
@@ -42,6 +41,8 @@ interface FieldEdit {
   sourceLines?: TranscriptReference[];
   /** The passage in the file this came from. Files only. */
   extract?: FileExtract;
+  /** Free text that contradicts another source's answer (the model's call in the product) — recorded as a conflict. */
+  contradicts?: boolean;
 }
 
 interface PlanUpdateDef {
@@ -122,10 +123,11 @@ const ARTHUR_UPDATES: Record<string, PlanUpdateDef> = {
     fields: [],
   },
 
-  // Hospital Discharge Summary - Hip Fracture (5 Nov 2026). Newer than his GP medication list, so where the two
-  // disagree it wins: it says co-codamol was stopped, which takes that out of what the GP list put in. Its smoking
-  // status is "ex-smoker" where the falls assessment (newer still) says non-smoker, and its note on where the
-  // RESPECT form is kept disagrees with the DNACPR itself — which is a legal document, so the DNACPR's answer stays.
+  // Hospital Discharge Summary - Hip Fracture (5 Nov 2026). It says co-codamol was stopped, which contradicts the GP
+  // medication list's "co-codamol PRN". The GP list is added after it in the conflicts demo, so its answer is the one
+  // in the section and "stopped" is recorded as what it replaced — the risky case a careless Accept would publish.
+  // Its smoking status is "ex-smoker" where the falls assessment says non-smoker, and its note on where the RESPECT
+  // form is kept disagrees with the DNACPR itself — a legal document, whose answer is the one kept.
   'file:ab-1': {
     sections: [
       { sectionId: 'section-1', edit: append('The discharge summary confirms a hip hemiarthroplasty was carried out after the fall, and that he was discharged home with a package of care.'),
@@ -134,23 +136,23 @@ const ARTHUR_UPDATES: Record<string, PlanUpdateDef> = {
         extract: { location: 'Page 2 — Mobility and therapy', text: 'Mobilise with frame, weight bearing as tolerated. Physiotherapy follow-up arranged.' } },
       { sectionId: 'section-6',
         edit: append('Orthopaedic follow-up is due six weeks after discharge, and the district nurse is checking the wound. Co-codamol was stopped on discharge; pain relief is now paracetamol only.'),
-        removes: { text: 'co-codamol PRN, ', fromKey: 'file:ab-5', reason: 'co-codamol was stopped on discharge and pain relief is now paracetamol only' },
+        contradicts: { own: 'Co-codamol was stopped on discharge; pain relief is now paracetamol only.', theirs: 'co-codamol PRN', fromKey: 'file:ab-5' },
         extract: { location: 'Page 3 — Medication on discharge', text: 'Co-codamol: STOPPED. Continue paracetamol 500mg PRN. Orthopaedic review at 6 weeks; district nurse to check wound.' } },
     ],
     fields: [
       { sectionId: 'personal-details', fieldId: 'smoker', value: 'Ex-smoker', extract: { location: 'Page 1 — Social history', text: 'Smoking: ex-smoker, stopped 2012.' } },
-      { sectionId: 'personal-details', fieldId: 'dnar-location', value: 'Copy of the RESPECT form is on the fridge door',
+      { sectionId: 'personal-details', fieldId: 'dnar-location', value: 'Copy of the RESPECT form is on the fridge door', contradicts: true,
         extract: { location: 'Page 4 — Advance care planning', text: 'RESPECT form: copy on fridge door, original with the GP.' } },
     ],
   },
-  // Moving and Handling Risk Assessment. Its date is handwritten and can't be read with confidence, so where it
-  // disagrees with another source (the OT report, on pets) Assessment Hero won't guess which is more recent.
+  // Moving and Handling Risk Assessment (handwritten date, shown as "date unclear"). It disagrees with the OT report
+  // on pets: a single-answer field, so the answer from the source added last is suggested and both are listed.
   'file:ab-2': {
     sections: [{ sectionId: 'section-5', edit: append('Moving and handling risk assessment: one carer to supervise all transfers (bed, chair and toilet); no hoist or stand-aid needed; the walking frame is to be within reach at all times.'),
       extract: { location: 'Page 1 — Transfers', text: 'One carer to supervise all transfers (bed, chair, toilet). No hoist or stand-aid required. Frame within reach at all times.' } }],
     fields: [{ sectionId: 'personal-details', fieldId: 'pets', value: 'None', extract: { location: 'Page 3 — Home environment', text: 'Pets: none.' } }],
   },
-  // Falls Risk Assessment (Initial), 12 Nov 2026 — newer than the discharge summary, so its "non-smoker" is the one suggested.
+  // Falls Risk Assessment (Initial), 12 Nov 2026 — its "non-smoker" disagrees with the discharge summary's "ex-smoker".
   'file:ab-3': {
     sections: [{ sectionId: 'section-5', edit: append('The initial falls risk assessment confirms a high risk: carers to check the frame, his footwear and the walkway are clear at every visit.'),
       extract: { location: 'Page 1 — Overall risk', text: 'Overall falls risk: HIGH. Check frame, footwear and walkway at every visit.' } }],
@@ -217,12 +219,11 @@ export function getSourceMeta(customerId: string, source: UpdateSource): SourceM
 
 /**
  * Applies a run of one or more sources: each affected section/field gets its new content, goes back to pending
- * review, and remembers what it was. Sources are applied oldest first, by the date of the source itself, so a newer
- * one gets the last word. A section several sources touch has their edits applied in turn (and a newer source can
- * take out something an older one put there, visibly). A field several sources set is resolved by the rules in
- * sourceMerge.ts: the newest wins and the disagreement is flagged, a legal document is kept, and where a date
- * can't be trusted nothing is picked. Anything that doesn't change is left alone, and `changed` counts only
- * what actually did.
+ * review, and remembers what it was. Sources merge in the order they were added, each into the draft as it stands
+ * (AIOP-25366) — no source dates are compared. A section several sources touch has their edits applied in turn;
+ * where one contradicts another (or what was already there) the newer statement stays and the one it replaced is
+ * recorded as a conflict. A field several sources set is merged by the rules in sourceMerge.ts (AIOP-26206).
+ * Anything that doesn't change is left alone, and `changed` counts only what actually did.
  */
 export function applyPlanUpdates(
   runs: { def: PlanUpdateDef; source: UpdateSource }[],
@@ -231,7 +232,7 @@ export function applyPlanUpdates(
   ctx: { customerId: string },
 ): { forms: Forms; prose: Prose; changed: number } {
   const runId = `upd-${Date.now()}`;
-  const ordered = sortOldestFirst(runs.map(r => ({ ...r, ref: toRef(r.source), ...getSourceMeta(ctx.customerId, r.source) })));
+  const ordered = runs.map(r => ({ ...r, ref: toRef(r.source), ...getSourceMeta(ctx.customerId, r.source) }));
 
   /** The passage a source's edit came from: a file's authored extract, or the transcript line a recording's came from. */
   const extractFor = (run: (typeof ordered)[number], e: { extract?: FileExtract; sourceLines?: TranscriptReference[] }): SourceExtract | undefined => {
@@ -273,26 +274,15 @@ export function applyPlanUpdates(
     let text = current.text;
     const contributors: typeof ordered = [];
     const extracts: SourceExtract[] = [];
-    let removal: Removal | undefined = current.update?.removal;
+    let conflict: FieldConflict | undefined = current.update?.conflict;
+    const contradictions: { run: (typeof ordered)[number]; c: NonNullable<SectionEdit['contradicts']> }[] = [];
     let cited: { source: UpdateSource; lines?: TranscriptReference[] } | undefined;
     for (const run of ordered) {
       for (const e of run.def.sections.filter(x => x.sectionId === sectionId)) {
-        let working = text;
-        let removedHere: Removal | undefined;
-        if (e.removes && working.includes(e.removes.text)) {
-          const earlier = ordered.find(o => keyOfSource(o.ref) === e.removes!.fromKey);
-          working = working.replace(e.removes.text, '');
-          removedHere = {
-            removed: e.removes.text.replace(/[,\s]+$/, ''),
-            earlier: earlier?.ref, earlierDate: earlier?.date,
-            because: run.ref, becauseDate: run.date,
-            reason: e.removes.reason,
-          };
-        }
-        const next = e.edit(working);
+        const next = e.edit(text);
         if (next === text) continue;
         text = next;
-        if (removedHere) removal = removedHere;
+        if (e.contradicts) contradictions.push({ run, c: e.contradicts });
         contributors.push(run);
         const x = extractFor(run, e);
         if (x) extracts.push(x);
@@ -300,13 +290,28 @@ export function applyPlanUpdates(
       }
     }
     if (contributors.length === 0) continue;
+    // A contradiction only becomes a conflict when both statements ended up in the section: the other source was
+    // part of this run, or its words were already there. The section keeps one answer — the newer source's — and
+    // the statement it replaced is recorded beside it for the reviewer (AIOP-26206).
+    for (const { run, c } of contradictions) {
+      if (!text.includes(c.own) || !text.includes(c.theirs)) continue;
+      const other = ordered.find(o => keyOfSource(o.ref) === c.fromKey);
+      const theirsIsNewer = !!other && ordered.indexOf(other) > ordered.indexOf(run);
+      const ours = { source: run.ref, date: run.date, dateUncertain: run.dateUncertain, legal: run.legal, text: c.own };
+      const theirs = other
+        ? { source: other.ref, date: other.date, dateUncertain: other.dateUncertain, legal: other.legal, text: c.theirs }
+        : { text: c.theirs };
+      const [older, newer] = theirsIsNewer ? [ours, theirs] : [theirs, ours];
+      text = text.replace(older.text, '').replace(/,\s*,/g, ',').replace(/ {2,}/g, ' ').replace(/ \./g, '.').trim();
+      conflict = { kind: 'text', statements: [older, newer], suggested: text };
+    }
     nextProse[sectionId] = {
       ...current,
       text,
       reviewed: false,
       sourceLines: cited?.lines,
       update: {
-        ...markerFor(current.update, contributors, cited?.source, extracts, { removal }),
+        ...markerFor(current.update, contributors, cited?.source, extracts, { conflict }),
         // A second update before the first is published keeps the ORIGINAL as the thing to discard back to.
         previous: current.update?.previous ?? { text: current.text, reviewed: current.reviewed, sourceLines: current.sourceLines },
       },
@@ -318,15 +323,15 @@ export function applyPlanUpdates(
   for (const [sectionId, fields] of Object.entries(forms)) {
     nextForms[sectionId] = fields.map(f => {
       const contributors: typeof ordered = [];
-      const candidates: ConflictValue[] = [];
+      const candidates: Candidate[] = [];
       const extracts: SourceExtract[] = [];
       let cited: { source: UpdateSource; lines?: TranscriptReference[] } | undefined;
       for (const run of ordered) {
         for (const e of run.def.fields.filter(x => x.sectionId === sectionId && x.fieldId === f.id)) {
           contributors.push(run);
           candidates.push({
-            ...run.ref, date: run.date, dateUncertain: run.dateUncertain, legal: run.legal,
-            value: e.value, rows: e.rows,
+            source: run.ref, date: run.date, dateUncertain: run.dateUncertain, legal: run.legal,
+            value: e.value, rows: e.rows, contradicts: e.contradicts,
             text: e.rows ? (e.rows.map(r => r.join(' · ')).join('; ') || 'No entries') : (e.value ?? ''),
           });
           const x = extractFor(run, e);
@@ -336,13 +341,15 @@ export function applyPlanUpdates(
       }
       if (contributors.length === 0) return f;
       changed++;
-      const { chosen, conflict } = resolveCandidates(candidates);
-      // With no pick (undated sources that disagree) the existing value stays until the reviewer chooses.
-      const keep = conflict?.resolution === 'undated';
+      // Merged on top of what the field holds now (the draft as it stands). Where answers disagree the field takes
+      // the newest (or a legal document's) and the others are recorded as the conflict.
+      const kind = f.type === 'text' || f.type === 'textarea' ? 'text' : 'value';
+      const merged = mergeCandidates(candidates, kind, { value: f.value, rows: f.rows });
+      const conflict = merged.conflict ?? f.update?.conflict;
       return {
         ...f,
-        value: keep ? f.value : chosen?.value ?? f.value,
-        rows: keep ? f.rows : chosen?.rows ?? f.rows,
+        value: merged.value ?? f.value,
+        rows: merged.rows ?? f.rows,
         reviewed: false,
         reviewedBy: undefined,
         reviewedAt: undefined,

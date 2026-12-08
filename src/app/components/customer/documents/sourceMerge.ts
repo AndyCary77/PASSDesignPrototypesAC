@@ -1,14 +1,20 @@
-// What happens when more than one source (a recording or file) has something to say about the same field
-// (AIOP-24513 / AIOP-25366). Pure logic and types only, so the review UI and the update engines can both use it.
+// What happens when more than one source (a recording or file), or a source and what's already in the document,
+// have something to say about the same field (AIOP-24513 / AIOP-25366 / AIOP-26206). Pure logic and types only, so
+// the review UI and the update engines can both use it.
 //
-// The rules, as agreed:
-//  • The most recent source wins, judged by the date of the SOURCE ITSELF (the letter's date, the recording's
-//    date) — never when a file was uploaded — and the disagreement is flagged, showing the other values.
-//  • A legal document (LPA, DNACPR, signed consent) is never overridden by a newer non-legal source: it is kept,
-//    the disagreement flagged, and both values shown.
-//  • If a source's date can't be found, or isn't certain, nothing is picked: the existing value stays and every
-//    value is listed, with the date marked "to check", for the reviewer to choose.
-//  • Whichever is suggested, the reviewer can switch to any other value, and still accepts each field themselves.
+// The rules, as built (AIOP-26206 — agreed with Hugh, 8 Dec: "mark where they disagree, never pick"):
+//  • Sources merge in the order they were added: each one merges into the draft as it stands (a two-way merge —
+//    the field's current answer plus one new source). No source dates are compared.
+//  • Information that fits together is simply merged, with nothing flagged.
+//  • Where a source contradicts what the field holds, the field gets ONE answer — the newer source's — and the
+//    conflict is recorded beside it: what the field held, and what the source said. Answers aren't stacked up, so
+//    accepting never publishes an answer that contradicts itself.
+//  • The reviewer settles it with the normal actions: accept the new answer, edit it (if both are partly true), or
+//    keep what was there. Nothing extra to pick from.
+//  • Files only (AIOP-24513): on a single-answer field, a legal document's answer (LPA, DNACPR, signed consent) is
+//    the one kept, never overridden by a later source.
+//
+// In the real product the model decides what contradicts and what is just extra; here it's authored mock data.
 
 export interface SourceRef {
   type: 'recording' | 'file';
@@ -17,31 +23,43 @@ export interface SourceRef {
 }
 
 export interface SourceMeta {
-  /** Date of the source itself, YYYY-MM-DD. Missing when it couldn't be worked out. */
+  /** Date of the source itself, YYYY-MM-DD, for display. Missing when it couldn't be worked out. */
   date?: string;
-  /** A date was found but isn't certain (a handwritten or smudged date, say) — treated like a missing one. */
+  /** A date was found but isn't certain (a handwritten or smudged date, say). */
   dateUncertain?: boolean;
   /** A legal document: a Lasting Power of Attorney, a DNACPR, a signed consent. */
   legal?: boolean;
 }
 
-/** One source's answer for a field. */
-export interface ConflictValue extends SourceRef, SourceMeta {
-  value?: string;
-  rows?: string[][];
-  /** The answer as one line of text, for listing. */
+/** One statement in a conflict: the words (or answer) and where they came from. */
+export interface ConflictStatement extends SourceMeta {
+  /** The source that said it. Undefined when it was already in the document before this update. */
+  source?: SourceRef;
+  /** The words as they appear in the field (free text), or the answer (single-answer fields). */
   text: string;
 }
 
 export interface FieldConflict {
-  /** How the suggestion was reached: the newest source, a legal document kept, or no pick because dates are unknown. */
-  resolution: 'newest' | 'legal' | 'undated';
-  /** The value suggested. Undefined for 'undated' until the reviewer chooses one. */
-  chosen?: ConflictValue;
-  /** Every other value found, each with its source and date. */
-  others: ConflictValue[];
-  /** The reviewer picked `chosen` themselves, rather than Assessment Hero. */
-  chosenByReviewer?: boolean;
+  /** 'text': a free-text answer. 'value': a single-answer field (dropdown, yes/no, a table's rows). Wording only. */
+  kind: 'text' | 'value';
+  /** Every answer that disagrees, in the order they were merged — what the field held first, when it held something. */
+  statements: ConflictStatement[];
+  /** The answer Assessment Hero put in the field, so the review can tell whether the reviewer has since edited it. */
+  suggested: string;
+}
+
+/** One source's answer for a field, before merging. */
+export interface Candidate extends SourceMeta {
+  source: SourceRef;
+  value?: string;
+  rows?: string[][];
+  /** The answer as one line of text, for listing. */
+  text: string;
+  /**
+   * Free text only: this answer contradicts what's already there or another source's (in the product, the model's
+   * call). Without it, differing free text is just more information, merged with nothing flagged.
+   */
+  contradicts?: boolean;
 }
 
 /** The passage a drafted field or section came from — what "Check source" shows. */
@@ -52,17 +70,6 @@ export interface SourceExtract {
   text: string;
   date?: string;
   dateUncertain?: boolean;
-}
-
-/** Content taken out of a section because a newer source shows it is no longer right. */
-export interface Removal {
-  removed: string;
-  /** The source that put it there, when it is part of the same run. */
-  earlier?: SourceRef;
-  earlierDate?: string;
-  because: SourceRef;
-  becauseDate?: string;
-  reason: string;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -82,49 +89,55 @@ export function parseSourceDate(text: string): string | undefined {
   return month < 0 ? undefined : `${m[3]}-${String(month + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 }
 
-/** A date is only trusted if it exists and isn't flagged uncertain. */
+/** A date is only shown as certain if it exists and isn't flagged uncertain. */
 export const isDateKnown = (s: SourceMeta) => !!s.date && !s.dateUncertain;
 
-/** Oldest first; sources with no trustworthy date go first, so a dated source gets the last word. */
+/** Oldest first, undated first. Only used to list new Medical History entries in date order — never to decide a conflict. */
 export function sortOldestFirst<T extends SourceMeta>(items: T[]): T[] {
   return [...items].sort((a, b) => (isDateKnown(a) ? a.date! : '').localeCompare(isDateKnown(b) ? b.date! : ''));
 }
 
-const keyOf = (v: Pick<ConflictValue, 'value' | 'rows'>) => JSON.stringify([v.value ?? '', v.rows ?? null]);
+const keyOf = (v: { value?: string; rows?: string[][] }) => JSON.stringify([v.value ?? '', v.rows ?? null]);
+const isCaptured = (v: { value?: string; rows?: string[][] }) => !!v.value || !!v.rows?.length;
+const describe = (v: { value?: string; rows?: string[][] }) =>
+  v.rows ? (v.rows.map(r => r.join(' · ')).join('; ') || 'No entries') : (v.value ?? '');
+/** "the form is on the fridge door" -> "the form is on the fridge door." so statements read as sentences when joined. */
+const asSentence = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
 
 /**
- * Decides what to suggest when several sources each have an answer for one field. With one distinct answer there
- * is nothing to decide (`conflict` is undefined). `candidates` must be oldest first, as `sortOldestFirst` leaves them.
+ * Merges every source's answer for one field, in the order the sources were added, on top of what was already
+ * there (`previous`). With only one distinct answer there's nothing to flag. Otherwise:
+ *  • free text that only adds to what's there is joined, nothing flagged;
+ *  • free text that `contradicts` — and any single-answer field — takes the newest answer (a legal document's, if
+ *    one gave an answer) and records every answer that disagreed as the conflict.
  */
-export function resolveCandidates(candidates: ConflictValue[]): { chosen?: ConflictValue; conflict?: FieldConflict } {
-  const distinct = new Map<string, ConflictValue>();
-  for (const c of candidates) distinct.set(keyOf(c), c); // later (newer) wins the slot for an identical answer
-  if (distinct.size <= 1) return { chosen: candidates[candidates.length - 1] };
+export function mergeCandidates(
+  candidates: Candidate[],
+  kind: 'text' | 'value',
+  previous: { value?: string; rows?: string[][] } = {},
+): { value?: string; rows?: string[][]; conflict?: FieldConflict } {
+  const last = candidates[candidates.length - 1];
+  type Answer = ConflictStatement & { value?: string; rows?: string[][] };
+  const seen = new Set<string>();
+  const statements: Answer[] = [];
+  const add = (s: Answer) => {
+    const k = keyOf(s);
+    if (seen.has(k)) return;
+    seen.add(k);
+    statements.push(s);
+  };
+  if (isCaptured(previous)) add({ text: describe(previous), value: previous.value, rows: previous.rows });
+  for (const c of candidates) add({ source: c.source, date: c.date, dateUncertain: c.dateUncertain, legal: c.legal, text: c.text, value: c.value, rows: c.rows });
 
-  const legal = candidates.filter(c => c.legal);
-  const hasNonLegalDisagreement = legal.length > 0 && candidates.some(c => !c.legal && keyOf(c) !== keyOf(legal[legal.length - 1]));
-  let resolution: FieldConflict['resolution'];
-  let chosen: ConflictValue | undefined;
+  if (statements.length <= 1) return { value: last.value, rows: last.rows };
 
-  if (hasNonLegalDisagreement) {
-    resolution = 'legal';
-    chosen = legal[legal.length - 1];
-  } else if (candidates.some(c => !isDateKnown(c))) {
-    resolution = 'undated';
-  } else {
-    resolution = 'newest';
-    chosen = candidates[candidates.length - 1];
+  // Information that fits together ("I live with my daughter" + "I live with my son") is merged, nothing flagged.
+  if (kind === 'text' && !last.rows && !candidates.some(c => c.contradicts)) {
+    return { value: statements.map(s => asSentence(s.text)).join(' ') };
   }
 
-  const others = [...distinct.values()].filter(c => !chosen || keyOf(c) !== keyOf(chosen)).reverse();
-  return { chosen, conflict: { resolution, chosen, others } };
+  const strip = ({ source, date, dateUncertain, legal, text }: ConflictStatement): ConflictStatement => ({ source, date, dateUncertain, legal, text });
+  const legal = candidates.filter(c => c.legal);
+  const kept = legal.length ? legal[legal.length - 1] : last;
+  return { value: kept.value, rows: kept.rows, conflict: { kind, statements: statements.map(strip), suggested: describe(kept) } };
 }
-
-/** The reviewer picks a different value from the ones listed: it becomes the chosen one, the old choice joins the others. */
-export function chooseConflictValue(conflict: FieldConflict, pick: ConflictValue): FieldConflict {
-  const rest = [conflict.chosen, ...conflict.others].filter((v): v is ConflictValue => !!v && keyOf(v) !== keyOf(pick));
-  return { ...conflict, chosen: pick, others: rest, chosenByReviewer: true };
-}
-
-/** An unresolved disagreement the reviewer still has to settle: nothing is suggested until they pick a value. */
-export const needsChoice = (conflict: FieldConflict | undefined) => !!conflict && conflict.resolution === 'undated' && !conflict.chosen;

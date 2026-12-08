@@ -34,8 +34,8 @@ import type { TaskCategory } from './caremanagement/types';
 import { Waveform } from '../icons/Waveform';
 import { SubnavTabs } from '../tabs/SubnavTabs';
 import { useDeletedFileIds } from '../../data/fileStore';
-import { chooseConflictValue, needsChoice, type FieldConflict, type Removal, type SourceExtract } from './documents/sourceMerge';
-import { CheckSourceLabel, ConflictPanel, RemovalNote, SourceExtractPopover, checkSourceButtonClass } from './documents/SourceCheck';
+import { type FieldConflict, type SourceExtract } from './documents/sourceMerge';
+import { CheckSourceLabel, ConflictPanel, ConflictTag, SourceExtractPopover, checkSourceButtonClass } from './documents/SourceCheck';
 
 
 // ─── Care & Support Plan structure — the real "multi-document" taxonomy ──────
@@ -152,10 +152,8 @@ export interface ItemUpdate {
   fill?: boolean;
   /** The passages each source's change came from — Check source. */
   extracts?: SourceExtract[];
-  /** Set on a field when its sources disagreed: what was suggested and why, and the other values found. */
+  /** Set when statements disagree (AIOP-26206): each one, highlighted for the reviewer to settle. Nothing is picked. */
   conflict?: FieldConflict;
-  /** Set on a section when a newer source took something out of it. */
-  removal?: Removal;
   previous: {
     text?: string;
     value?: string;
@@ -245,7 +243,7 @@ export interface ItemReview {
 export function countPendingReview(fields: FormField[]): number {
   return fields.reduce((n, f) => {
     if (f.itemColumns) return n + (f.itemReviews?.filter(r => r.reviewed === false).length ?? 0);
-    return n + ((isFieldCaptured(f) || needsChoice(f.update?.conflict)) && f.reviewed === false ? 1 : 0);
+    return n + (isFieldCaptured(f) && f.reviewed === false ? 1 : 0);
   }, 0);
 }
 
@@ -1051,6 +1049,21 @@ const VERA_REVIEW_TASK_SUGGESTION: TaskSuggestion = {
   text: "Check Vera isn't dizzy or unsteady when she stands up, since starting ramipril for her blood pressure — report any dizziness to the office given her falls risk.",
 };
 
+// ─── Vera Bramwell — 3-month review of What Is Important To Me ───────────────
+// Her What Is Important To Me was completed in August, when she lived with her husband and son. By this review her
+// husband has moved into a nursing home and her son has his own flat, so updating the form from this recording
+// contradicts two of its answers (living arrangements, pets) and adds to a third (a new lunch club) — the AIOP-26206
+// conflicts demo. Line indexes are what WIITM_UPDATES' sourceLines point at.
+const VERA_WIITM_REVIEW_TRANSCRIPT: TranscriptLine[] = [
+  /* 0 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '10:02', text: "It's three months since you started with us, Vera, so I'd like to go back over what's important to you and check we've still got it right. Who's at home with you these days?" },
+  /* 1 */ { speaker: 'Vera', role: 'customer', time: '10:03', text: "It's just me now. My husband went into Greenacres Nursing Home in November, and Paul's got his own flat over in Wilnecote." },
+  /* 2 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '10:05', text: "That's a big change. And what are you doing with yourself — are you still at the bowls?" },
+  /* 3 */ { speaker: 'Vera', role: 'customer', time: '10:06', text: "When I can. And I've started going to the lunch club at the church hall on Thursdays — Paul drops me off. I like that." },
+  /* 4 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '10:08', text: "Lovely. Any animals about the place — yours or visiting?" },
+  /* 5 */ { speaker: 'Vera', role: 'customer', time: '10:08', text: "Paul brings his dog Biscuit when he comes on a Sunday. I don't mind him, he's a good boy." },
+  /* 6 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '10:10', text: "Thank you Vera — I'll get your form updated." },
+];
+
 // Strip the CareBridge/AI-drafted framing from a recording's Care Plan
 // content — used for Arthur's and Vera's Initial Assessments. Vera's "Customer Care and
 // Support Plan" is being treated as an already-completed document (drafted
@@ -1263,6 +1276,22 @@ const RECORDINGS: Record<string, Recording[]> = {
       edits: { focus: 0 },
       isNew: true,
     },
+    {
+      // Updates her (already completed) What Is Important To Me — see WIITM_UPDATES in whatIsImportantToMeData.ts.
+      id: 'wiitm-review3',
+      label: '3-Month Review',
+      recordingMeta: '2 Dec 2026 · 10:02–10:11 · 9 min',
+      recordedBy: 'Bernadette Shaw',
+      transcript: VERA_WIITM_REVIEW_TRANSCRIPT,
+      focusDocumentName: 'What Is Important To Me',
+      isCarePlanFocus: false,
+      focusDocumentPath: 'documents/wiitm',
+      focusSections: [],
+      secondary: [],
+      chat: [],
+      edits: { focus: 0 },
+      isNew: true,
+    },
   ],
 };
 
@@ -1312,18 +1341,45 @@ function buildCarePlan(recordings: Recording[]): {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-/** "Updated from 6-Week Review" — shown on an item an Update document run changed, while it's still a draft. */
+/**
+ * How many different recordings/files fed a draft, across every field and section in it. The per-item source tag
+ * only earns its place when this is more than one — with a single source the draft banner already names it.
+ */
+export function countDraftSources(items: { update?: ItemUpdate }[]): number {
+  const keys = new Set<string>();
+  for (const it of items) {
+    const u = it.update;
+    if (!u) continue;
+    if (u.sources?.length) u.sources.forEach(x => keys.add(`${x.type}:${x.id}`));
+    else keys.add(`${u.sourceKind}:${u.sourceId ?? u.sourceLabel}`);
+  }
+  return keys.size;
+}
+
+/**
+ * Which source an item in a multi-source draft came from — quiet grey text beside the label (deliberately not a pill,
+ * so it doesn't compete with the Conflict tag). Long names are cut short; the tooltip gives the whole thing.
+ */
 function UpdatedFromTag({ update }: { update: ItemUpdate }) {
   const customer = useCustomer();
   const deleted = useDeletedFileIds(customer.id);
   // One source, and it is a file that has since been deleted from the Files tab.
   const goneFile = update.sources?.length === 1 && update.sources[0].type === 'file' && deleted.has(update.sources[0].id);
+  const name = update.sources && update.sources.length > 1 ? `${update.sources.length} sources` : goneFile ? 'a file that is no longer available' : update.sourceLabel;
+  const verb = update.fill ? 'Filled from' : 'Updated from';
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-2.5 py-0.5 text-sm font-semibold text-[rgb(109,27,152)]">
-      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-      {/* Several sources: the names are in the disagreement panel and Check source, so the chip stays one short line. */}
-      {update.fill ? 'Filled from' : 'Updated from'} {update.sources && update.sources.length > 1 ? `${update.sources.length} sources` : goneFile ? 'a file that is no longer available' : update.sourceLabel}
-    </span>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className="inline-flex items-center gap-1 min-w-0 max-w-[16rem] text-sm text-gray-600 rounded outline-none focus-visible:ring-2 focus-visible:ring-[rgb(154,38,214)]/50">
+          <RefreshCw className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+          <span className="sr-only">{verb} </span>
+          <span className="truncate">{name}</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="max-w-sm bg-white text-gray-900 border border-gray-200 shadow-lg" arrowClassName="bg-white fill-white">
+        {verb} {name}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -1443,7 +1499,12 @@ function sectionCompletion(
   return null;
 }
 
-/** Border/background treatment shared by every field control, reflecting its state: awaiting review (amber), captured and reviewed (plain), or still empty (dashed). */
+/**
+ * Border/background treatment shared by every field control, reflecting its state: awaiting review (amber — a
+ * conflicted suggestion too; only its Previous / New comparison underneath is rose, so that's what stands out),
+ * captured and reviewed (plain), or still empty (dashed).
+ */
+const PENDING_BOX = 'border-2 border-amber-300 bg-amber-50/40';
 function fieldBoxClass(captured: boolean, pending: boolean): string {
   if (pending) return 'border-2 border-amber-300 bg-amber-50/40';
   if (captured) return 'border border-gray-200 bg-white';
@@ -1452,15 +1513,21 @@ function fieldBoxClass(captured: boolean, pending: boolean): string {
 
 /** Controlled, auto-resizing multi-line textarea for `textarea` form fields — unlike EditableBlock (uncontrolled, used for whole-section prose), this needs a `value`/`onChange` pair so it can participate in the same review/accept flow as the other form controls. */
 function AutoResizeTextarea({
+  id,
   value,
   onChange,
   placeholder,
   className,
+  ariaLabel,
+  ariaDescribedBy,
 }: {
+  id?: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   className: string;
+  ariaLabel?: string;
+  ariaDescribedBy?: string;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
 
@@ -1476,11 +1543,14 @@ function AutoResizeTextarea({
   return (
     <textarea
       ref={ref}
+      id={id}
       value={value}
       onChange={e => onChange(e.target.value)}
       placeholder={placeholder}
       rows={1}
-      className={`resize-none overflow-hidden ${className}`}
+      aria-label={ariaLabel}
+      aria-describedby={ariaDescribedBy}
+      className={`block resize-none overflow-hidden ${className}`}
     />
   );
 }
@@ -1491,18 +1561,24 @@ function EditableFormField({
   transcript,
   audioUrl,
   hideSourceTag,
+  draftSourceCount,
 }: {
   field: FormField;
   onChange: (patch: Partial<FormField>) => void;
   transcript: TranscriptLine[];
   audioUrl?: string;
   hideSourceTag?: boolean;
+  draftSourceCount?: number;
 }) {
   const customer = useCustomer();
   const captured = isFieldCaptured(field);
-  // A field whose sources disagree about a date it can't tell apart has nothing suggested yet, but is still waiting on the reviewer.
-  const unresolved = needsChoice(field.update?.conflict);
-  const pending = field.reviewed === false && (captured || unresolved);
+  const pending = field.reviewed === false && captured;
+  // Statements that disagree (AIOP-26206), still waiting on the reviewer.
+  const conflict = field.update?.conflict;
+  const conflictOpen = !!conflict && pending;
+  const describedBy = conflictOpen ? `${field.id}-conflict` : undefined;
+  const currentText = field.rows ? (field.rows.map(r => r.join(' · ')).join('; ') || 'No entries') : (field.value ?? '');
+  const conflictEdited = conflictOpen && currentText.trim() !== conflict!.suggested.trim();
   const inputClass = `w-full ${fieldBoxClass(captured, pending)} rounded-lg px-3 py-2 text-body text-gray-900 placeholder:text-gray-500 placeholder:italic focus:outline-none focus:ring-1 focus:ring-[rgb(154,38,214)] focus:border-[rgb(154,38,214)] transition-colors`;
 
   const labelEl = field.type === 'text' || field.type === 'select'
@@ -1512,15 +1588,18 @@ function EditableFormField({
   // Stamps who/when on top of whatever patch the caller wanted — used for
   // both the explicit "Accept" button and every direct edit (typing,
   // selecting, checking a box, ...), all of which auto-accept.
-  const markReviewed = (patch: Partial<FormField> = {}) =>
+  const accept = (patch: Partial<FormField> = {}) =>
     onChange({ ...patch, reviewed: true, reviewedBy: CURRENT_USER, reviewedAt: formatAcceptedAt(new Date()) });
+  // ...except while the field has a conflict: editing is how the reviewer settles it, and they accept it themselves.
+  const markReviewed = (patch: Partial<FormField> = {}) => (conflictOpen ? onChange(patch) : accept(patch));
 
   return (
-    <div className="mb-5 last:mb-0">
+    <div className="mb-5 last:mb-0" data-conflict-open={conflictOpen || undefined}>
       <div className="flex items-center justify-between gap-3 mb-1.5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
           {labelEl}
-          {field.update && !hideSourceTag && <UpdatedFromTag update={field.update} />}
+          {conflictOpen && <ConflictTag />}
+          {field.update && !hideSourceTag && (draftSourceCount ?? field.update.sources?.length ?? 1) > 1 && <UpdatedFromTag update={field.update} />}
         </div>
         {/* Once accepted there's nothing left to action — Check transcript
             and Accept both drop away in favour of the confirmation banner below. */}
@@ -1541,44 +1620,59 @@ function EditableFormField({
                 <button type="button" className={checkSourceButtonClass}><CheckSourceLabel /></button>
               </SourceExtractPopover>
             )}
-            {/* Rejects this one change from "Update document" (accepted or not), leaving the rest of the draft. */}
+            {/* Rejects this one change from "Update document" (accepted or not), leaving the rest of the draft. On a
+                conflict both actions say what they do — "Keep previous" / "Accept new" — so a habit-click on
+                "Accept" down the page doesn't carry over. */}
             {field.update && (
               <button
                 type="button"
                 onClick={() => onChange(revertFieldUpdate(field))}
                 className="inline-flex items-center gap-1 text-body font-medium text-amber-700 hover:text-amber-900 transition-colors cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" /> Discard
+                {conflictOpen ? <><Undo2 className="w-3.5 h-3.5" /> Keep previous</> : <><X className="w-3.5 h-3.5" /> Discard</>}
               </button>
             )}
-            {pending && (unresolved ? (
-              <span className="text-body font-medium text-gray-700">Choose a value first</span>
-            ) : (
+            {pending && (
               <button
                 type="button"
-                onClick={() => markReviewed()}
+                onClick={() => accept()}
                 className="inline-flex items-center gap-1 text-body font-medium text-green-700 hover:text-green-900 transition-colors cursor-pointer"
               >
-                <Check className="w-3.5 h-3.5" /> Accept
+                <Check className="w-3.5 h-3.5" /> {conflictOpen ? (conflictEdited ? 'Accept edit' : 'Accept new') : 'Accept'}
               </button>
-            ))}
+            )}
           </div>
         )}
       </div>
 
-      {field.type === 'text' && (
+      {/* A conflicted free-text answer wraps rather than scrolling sideways, so the whole of what replaces the old answer is in view. */}
+      {field.type === 'text' && conflictOpen && (
+        <AutoResizeTextarea
+          id={field.id}
+          ariaDescribedBy={describedBy}
+          value={field.value ?? ''}
+          onChange={value => markReviewed({ value })}
+          placeholder="Not yet captured"
+          className={inputClass}
+        />
+      )}
+
+      {field.type === 'text' && !conflictOpen && (
         <input
           id={field.id}
           type="text"
           value={field.value ?? ''}
           onChange={e => markReviewed({ value: e.target.value })}
           placeholder="Not yet captured"
+          aria-describedby={describedBy}
           className={inputClass}
         />
       )}
 
       {field.type === 'textarea' && (
         <AutoResizeTextarea
+          id={field.id}
+          ariaDescribedBy={describedBy}
           value={field.value ?? ''}
           onChange={value => markReviewed({ value })}
           placeholder="Not yet captured"
@@ -1648,19 +1742,19 @@ function EditableFormField({
         ? <EditableItemsField field={field} onChange={onChange} transcript={transcript} audioUrl={audioUrl} />
         : <EditableTableField field={field} pending={pending} captured={captured} onChange={onChange} />)}
 
-      {field.update?.conflict && (
+      {conflict && field.update && (
         <ConflictPanel
+          id={`${field.id}-conflict`}
           customerId={customer.id}
-          conflict={field.update.conflict}
-          onChoose={pick => onChange({
-            value: pick.value ?? field.value,
-            rows: pick.rows ?? field.rows,
-            update: { ...field.update!, conflict: chooseConflictValue(field.update!.conflict!, pick) },
-          })}
+          fieldLabel={field.label}
+          conflict={conflict}
+          extracts={field.update.extracts}
+          reviewed={!pending}
         />
       )}
 
-      {field.update && (field.update.previous.value || field.update.previous.rows?.length) && (
+      {/* While a conflict is open its panel already shows what the field held. */}
+      {field.update && !conflictOpen && (field.update.previous.value || field.update.previous.rows?.length) && (
         <p className="mt-1.5 text-sm text-gray-600">
           <span className="font-medium">Previously:</span> {describePreviousValue(field.update.previous)}
         </p>
@@ -2555,13 +2649,20 @@ export function FormFieldsView({
   transcript,
   audioUrl,
   hideSourceTag,
+  draftSourceCount,
 }: {
   fields: FormField[];
   onChange: (fields: FormField[]) => void;
   transcript: TranscriptLine[];
   audioUrl?: string;
-  /** Leave off the per-field "Filled from …" chip — for a page whose summary banner already names the source. */
+  /** Leave off the per-field source tag altogether — for a page whose summary banner already names the source. */
   hideSourceTag?: boolean;
+  /**
+   * How many sources fed the whole draft (countDraftSources) — the per-field source tag only shows when it's more
+   * than one. Pass it from the page, since `fields` may be just one group of the form. Without it, a field's own
+   * source count is used.
+   */
+  draftSourceCount?: number;
 }) {
   const updateField = (id: string, patch: Partial<FormField>) => {
     onChange(fields.map(f => (f.id === id ? { ...f, ...patch } : f)));
@@ -2583,6 +2684,7 @@ export function FormFieldsView({
             transcript={source?.transcript ?? transcript}
             audioUrl={source ? source.audioUrl : audioUrl}
             hideSourceTag={hideSourceTag}
+            draftSourceCount={draftSourceCount}
           />
         );
       })}
@@ -2632,9 +2734,12 @@ function CarePlanMultiDocView({ recording }: { recording: Recording }) {
   const selectedItem = CARE_PLAN_STRUCTURE.find(item => item.id === selectedId) ?? CARE_PLAN_STRUCTURE[0];
   const selectedFormFields = formSections[selectedId];
   const selectedContent = proseSections[selectedId];
+  // A conflict still waiting on the reviewer (AIOP-26206): its Accept/Discard move into the conflict panel.
+  const proseConflictOpen = !!selectedContent?.update?.conflict && selectedContent.reviewed === false;
   // A section changed by "Update document" from a recording is checked against that recording's transcript.
   const updateSource = selectedContent?.update?.recordingId ? resolveRecording(customer.id, selectedContent.update.recordingId) : undefined;
   const capturedCount = CARE_PLAN_STRUCTURE.filter(item => sectionCompletion(formSections, recording, item.id)).length;
+  const draftSourceCount = countDraftSources([...Object.values(formSections).flat(), ...Object.values(proseSections)]);
 
   return (
     <div className="bg-white rounded-[10px] border border-gray-200 shadow-sm overflow-hidden flex">
@@ -2705,12 +2810,18 @@ function CarePlanMultiDocView({ recording }: { recording: Recording }) {
               onChange={updated => setFormSections(recording.id, { ...formSections, [selectedId]: updated })}
               transcript={recording.transcript}
               audioUrl={recording.audioUrl}
+              draftSourceCount={draftSourceCount}
             />
           ) : selectedContent ? (
             <>
               {selectedContent.reviewed !== undefined && (
                 <div className={`flex items-center gap-3 mb-2 ${selectedContent.update ? 'justify-between' : 'justify-end'}`}>
-                  {selectedContent.update && <UpdatedFromTag update={selectedContent.update} />}
+                  {selectedContent.update && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                      {selectedContent.update.conflict && selectedContent.reviewed === false && <ConflictTag />}
+                      {draftSourceCount > 1 && <UpdatedFromTag update={selectedContent.update} />}
+                    </div>
+                  )}
                   <div className="flex items-center gap-3">
                   {!!selectedContent.sourceLines?.length && (
                     <TranscriptCheckPopover fieldLabel={selectedItem.label} transcript={updateSource?.transcript ?? recording.transcript} references={selectedContent.sourceLines} audioUrl={updateSource ? updateSource.audioUrl : recording.audioUrl}>
@@ -2727,14 +2838,15 @@ function CarePlanMultiDocView({ recording }: { recording: Recording }) {
                       <button type="button" className={checkSourceButtonClass}><CheckSourceLabel /></button>
                     </SourceExtractPopover>
                   )}
-                  {/* Rejects this one change from "Update document" (accepted or not), leaving the rest of the draft. */}
+                  {/* Rejects this one change from "Update document" (accepted or not), leaving the rest of the draft.
+                      On a conflict both actions say what they do (see EditableFormField). */}
                   {selectedContent.update && (
                     <button
                       type="button"
                       onClick={() => setProseSections(recording.id, { ...proseSections, [selectedId]: revertSectionUpdate(selectedContent) })}
                       className="inline-flex items-center gap-1 text-body font-medium text-amber-700 hover:text-amber-900 transition-colors cursor-pointer"
                     >
-                      <X className="w-3.5 h-3.5" /> Discard
+                      {proseConflictOpen ? <><Undo2 className="w-3.5 h-3.5" /> Keep previous</> : <><X className="w-3.5 h-3.5" /> Discard</>}
                     </button>
                   )}
                   {selectedContent.reviewed === false ? (
@@ -2743,7 +2855,7 @@ function CarePlanMultiDocView({ recording }: { recording: Recording }) {
                       onClick={() => setProseSections(recording.id, { ...proseSections, [selectedId]: { ...proseSections[selectedId], reviewed: true } })}
                       className="inline-flex items-center gap-1 text-body font-medium text-green-700 hover:text-green-900 transition-colors cursor-pointer"
                     >
-                      <Check className="w-3.5 h-3.5" /> Accept
+                      <Check className="w-3.5 h-3.5" /> {proseConflictOpen ? (selectedContent.text.trim() !== selectedContent.update!.conflict!.suggested.trim() ? 'Accept edit' : 'Accept new') : 'Accept'}
                     </button>
                   ) : (
                     // Accepted into this draft, not into the real, live assessment document it
@@ -2755,15 +2867,37 @@ function CarePlanMultiDocView({ recording }: { recording: Recording }) {
                   </div>
                 </div>
               )}
-              <EditableBlock
-                // Re-keyed when an update lands or is discarded: the block is uncontrolled, so it only reads
-                // its text on mount and would otherwise keep showing the previous version.
-                key={`${recording.id}-${selectedId}-${selectedContent.update?.id ?? 'current'}`}
-                text={selectedContent.text}
-                pending={selectedContent.reviewed === false}
-                onChange={() => setProseSections(recording.id, { ...proseSections, [selectedId]: { ...proseSections[selectedId], reviewed: true } })}
-              />
-              {selectedContent.update?.removal && <RemovalNote removal={selectedContent.update.removal} />}
+              {proseConflictOpen ? (
+                // A conflict (AIOP-26206): edits are kept (so "Accept new" can become "Accept edit"), but editing
+                // doesn't accept it — the reviewer accepts once it reads correctly.
+                <AutoResizeTextarea
+                  id={`section-${selectedId}`}
+                  ariaLabel={selectedItem.label}
+                  ariaDescribedBy={`section-${selectedId}-conflict`}
+                  value={selectedContent.text}
+                  onChange={text => setProseSections(recording.id, { ...proseSections, [selectedId]: { ...proseSections[selectedId], text } })}
+                  className={`w-full text-body text-gray-900 leading-relaxed rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[rgb(154,38,214)] focus:border-[rgb(154,38,214)] transition-colors ${PENDING_BOX}`}
+                />
+              ) : (
+                <EditableBlock
+                  // Re-keyed when an update lands or is discarded: the block is uncontrolled, so it only reads
+                  // its text on mount and would otherwise keep showing the previous version.
+                  key={`${recording.id}-${selectedId}-${selectedContent.update?.id ?? 'current'}-${selectedContent.reviewed ? 'r' : 'p'}`}
+                  text={selectedContent.text}
+                  pending={selectedContent.reviewed === false}
+                  onChange={() => setProseSections(recording.id, { ...proseSections, [selectedId]: { ...proseSections[selectedId], reviewed: true } })}
+                />
+              )}
+              {selectedContent.update?.conflict && (
+                <ConflictPanel
+                  id={`section-${selectedId}-conflict`}
+                  customerId={customer.id}
+                  fieldLabel={selectedItem.label}
+                  conflict={selectedContent.update.conflict}
+                  extracts={selectedContent.update.extracts}
+                  reviewed={selectedContent.reviewed !== false}
+                />
+              )}
               {selectedContent.update?.previous.text && (
                 <details className="mt-3 text-sm text-gray-600">
                   <summary className="cursor-pointer font-medium text-[rgb(109,27,152)]">Previous version</summary>
@@ -3484,7 +3618,7 @@ export function CareBridgeProvider({ children }: { children: React.ReactNode }) 
   const countPendingFields = (recording: Recording) => {
     const forms = getFormSections(recording);
     const prose = getProseSections(recording);
-    const formsPending = Object.values(forms).reduce((n, fields) => n + fields.filter(f => (isFieldCaptured(f) || needsChoice(f.update?.conflict)) && f.reviewed === false).length, 0);
+    const formsPending = Object.values(forms).reduce((n, fields) => n + fields.filter(f => isFieldCaptured(f) && f.reviewed === false).length, 0);
     const prosePending = Object.values(prose).filter(s => s.reviewed === false).length;
     return formsPending + prosePending;
   };

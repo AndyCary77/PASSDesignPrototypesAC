@@ -5,6 +5,7 @@ import { Button } from '../../buttons/Button';
 import { useCustomer } from '../../../data/CustomerContext';
 import type { CustomerProfile } from '../../../data/customers';
 import {
+  countDraftSources,
   FormFieldsView,
   countPendingReview,
   resolveRecording,
@@ -283,6 +284,7 @@ export function PersonalCareDocumentContent() {
                   onChange={updated => setFields(fields.map(f => updated.find(u => u.id === f.id) ?? f))}
                   transcript={citedRecording?.transcript ?? []}
                   audioUrl={citedRecording?.audioUrl}
+                  draftSourceCount={countDraftSources(fields)}
                 />
               )}
             </div>

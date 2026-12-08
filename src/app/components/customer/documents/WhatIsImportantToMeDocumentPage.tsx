@@ -1,6 +1,6 @@
 import { createContext, useContext as useReactContext, useState, useRef, useEffect, Fragment } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { ArrowLeft, History, Printer, Trash2, Mic, ChevronDown, ChevronRight, Upload, Link2Off, Send, Check, Loader2, Info } from 'lucide-react';
+import { ArrowLeft, History, Printer, Trash2, Mic, ChevronDown, ChevronRight, Upload, Link2Off, Send, Check, Loader2, Info, AlertTriangle } from 'lucide-react';
 import { Button } from '../../buttons/Button';
 import {
   DropdownMenu,
@@ -12,9 +12,11 @@ import {
 } from '../../ui/dropdown-menu';
 import { useCustomer } from '../../../data/CustomerContext';
 import type { CustomerProfile } from '../../../data/customers';
-import { FormFieldsView, PublishedConfirmationBanner, resolveRecording, resolveRecordings, type FormField, type Recording } from '../CareBridgePage';
+import { countDraftSources, FormFieldsView, PublishedConfirmationBanner, resolveRecording, resolveRecordings, type FormField, type Recording } from '../CareBridgePage';
 import { DocumentTabs } from './DocumentTabs';
-import { WIITM_FIELDS_BLANK, WIITM_FIELDS_DRAFT, WIITM_FIELDS_COMPLETE, WIITM_GROUPS } from './whatIsImportantToMeData';
+import { WIITM_FIELDS_BLANK, WIITM_FIELDS_DRAFT, WIITM_FIELDS_COMPLETE, WIITM_GROUPS, applyWiitmUpdate, hasWiitmUpdate, publishWiitmFields, type WiitmSource } from './whatIsImportantToMeData';
+import { CUSTOMER_FILES } from '../../../data/customerFiles';
+import { WIITM_DEMOS } from './demoLinks';
 import { useScrolled } from '../../../hooks/useScrolled';
 import { useInfoBarBottom } from '../../../hooks/useInfoBarBottom';
 import assessmentHeroIconUrl from '../../icons/assessment-hero.svg';
@@ -73,12 +75,15 @@ interface WiitmDocumentState {
   fields: FormField[];
   pendingReview: boolean;
   pendingCount: number;
+  /** Fields whose new answer contradicts what they held, still waiting on the reviewer (AIOP-26206). */
+  conflictCount: number;
   processingStep: number | null;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   handleUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
   handleUnlink: () => void;
   startProcessing: (source: LinkedSource) => void;
   updateGroupFields: (ids: string[], updated: FormField[]) => void;
+  publish: () => void;
 }
 
 const WiitmDocumentContext = createContext<WiitmDocumentState | null>(null);
@@ -111,9 +116,28 @@ export function WiitmDocumentProvider({ children }: { children: React.ReactNode 
   // never linked to a recording, so there's no CareBridge draft/review
   // framing to bypass (see isCompletedDocument in WiitmDocumentContent).
   const isCompletedDocument = customer.id === 'vera-bramwell';
-  const [linkedSource, setLinkedSource] = useState<LinkedSource>(linkedRecordingId ? { type: 'recording', id: linkedRecordingId } : null);
-  const [fields, setFields] = useState<FormField[]>(
-    isCompletedDocument ? WIITM_FIELDS_COMPLETE : linkedRecordingId ? WIITM_FIELDS_DRAFT : WIITM_FIELDS_BLANK,
+  // `?demo=conflicts` (see WIITM_DEMOS): lands with her completed form already updated from later sources, in the
+  // order listed — a file and a recording in one run, as the real picker allows.
+  const demoSources: WiitmSource[] = isCompletedDocument
+    ? (WIITM_DEMOS[searchParams.get('demo') ?? '']?.sources ?? []).flatMap((key): WiitmSource[] => {
+        const [type, id] = key.split(':');
+        if (type === 'recording') {
+          const recording = resolveRecordings(customer.id).find(r => r.id === id);
+          return recording ? [{ type: 'recording', recording }] : [];
+        }
+        const f = CUSTOMER_FILES[customer.id]?.find(x => x.id === id);
+        return f ? [{ type: 'file', id: f.id, name: `${f.name}.${f.extension}`, date: f.documentDate }] : [];
+      })
+    : [];
+  // The banner's "View recording" / Check transcript follow the run's recording.
+  const demoRecording = [...demoSources].reverse().find(x => x.type === 'recording')?.recording ?? null;
+  const [linkedSource, setLinkedSource] = useState<LinkedSource>(
+    demoRecording ? { type: 'recording', id: demoRecording.id } : linkedRecordingId ? { type: 'recording', id: linkedRecordingId } : null,
+  );
+  const [fields, setFields] = useState<FormField[]>(() =>
+    demoSources.length
+      ? applyWiitmUpdate(WIITM_FIELDS_COMPLETE, customer.id, demoSources)
+      : isCompletedDocument ? WIITM_FIELDS_COMPLETE : linkedRecordingId ? WIITM_FIELDS_DRAFT : WIITM_FIELDS_BLANK,
   );
   const linkedRecording = (linkedSource?.type === 'recording' ? resolveRecording(customer.id, linkedSource.id) : null) ?? null;
   const otherRecordings = resolveRecordings(customer.id).filter(r => linkedSource?.type !== 'recording' || r.id !== linkedSource.id);
@@ -127,7 +151,12 @@ export function WiitmDocumentProvider({ children }: { children: React.ReactNode 
   // title — recomputed from `fields` on every render, so it ticks down as
   // fields get accepted.
   const pendingCount = pendingFields.length;
+  const conflictCount = pendingFields.filter(f => f.update?.conflict).length;
   const [published, setPublished] = useState(false);
+  const publish = () => {
+    setFields(publishWiitmFields);
+    setPublished(true);
+  };
 
   // Drafting limit (the office's monthly pool, shared across customers) — see assessmentHeroAllowance.ts.
   const allowance = getAssessmentHeroAllowance();
@@ -157,8 +186,12 @@ export function WiitmDocumentProvider({ children }: { children: React.ReactNode 
     const delay = isComplete ? PROCESSING_COMPLETE_PAUSE_MS : PROCESSING_STEPS[processingStep].ms;
     const timer = setTimeout(() => {
       if (isComplete) {
-        setLinkedSource(pendingSourceRef.current);
-        setFields(WIITM_FIELDS_DRAFT);
+        const source = pendingSourceRef.current;
+        setLinkedSource(source);
+        // A recording with something for a form that's already filled in merges into it (AIOP-25366), recording any
+        // contradictions as conflicts (AIOP-26206). Otherwise the long-standing demo: the draft replaces the form.
+        const rec = source?.type === 'recording' && hasWiitmUpdate(customer.id, source.id) ? resolveRecording(customer.id, source.id) : undefined;
+        setFields(prev => (rec ? applyWiitmUpdate(prev, customer.id, [{ type: 'recording', recording: rec }]) : WIITM_FIELDS_DRAFT));
         setProcessingStep(null);
         setPublished(false);
       } else {
@@ -191,8 +224,8 @@ export function WiitmDocumentProvider({ children }: { children: React.ReactNode 
     <WiitmDocumentContext.Provider
       value={{
         customer, navigate, dirty, setDirty, published, setPublished, linkedSource, linkedRecording,
-        otherRecordings, allowance, limitReached, fields, pendingReview, pendingCount, processingStep, fileInputRef, handleUpload,
-        handleUnlink, startProcessing, updateGroupFields,
+        otherRecordings, allowance, limitReached, fields, pendingReview, pendingCount, conflictCount, processingStep, fileInputRef, handleUpload,
+        handleUnlink, startProcessing, updateGroupFields, publish,
       }}
     >
       {children}
@@ -336,15 +369,27 @@ function RelinkDropdown() {
 export function WiitmDocumentContent() {
   const {
     customer, navigate, published, linkedSource, linkedRecording, otherRecordings, allowance, limitReached, fields, pendingReview, pendingCount,
-    processingStep, fileInputRef, handleUpload, startProcessing, updateGroupFields,
-    setDirty, setPublished,
+    conflictCount, processingStep, fileInputRef, handleUpload, startProcessing, updateGroupFields,
+    setDirty, publish,
   } = useWiitmDocument();
 
-  // See the same guard in CarePlanDocumentPage — Vera's WIITM reads as an
-  // already-completed document, so no CareBridge banner above it at all.
+  // Vera's WIITM reads as an already-completed document (filled in by hand, never drafted), so it starts with only
+  // the slim "update from a recording" banner — her 3-Month Review is the AIOP-26206 conflicts demo.
   const isCompletedDocument = customer.id === 'vera-bramwell';
   const scrolled = useScrolled();
   const infoBarBottom = useInfoBarBottom();
+  // An existing form updated from a recording, rather than a blank one drafted from scratch.
+  const isUpdate = fields.some(f => f.update);
+  // Every source behind this update, in the order they were merged.
+  const runSources = [...new Set(fields.flatMap(f => f.update?.sources?.map(x => x.label) ?? []))];
+  // Brings the next conflict still waiting on the reviewer into view and puts focus in its answer.
+  // Lands it just below the pinned sub-nav and the sticky title bar (about 70px once the page has scrolled).
+  const goToNextConflict = () => {
+    const el = document.querySelector<HTMLElement>('[data-conflict-open]');
+    if (!el) return;
+    window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - infoBarBottom - 80, behavior: 'smooth' });
+    el.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
+  };
 
   return (
     <div className="flex flex-col gap-4 max-w-[1280px] mx-auto">
@@ -357,7 +402,7 @@ export function WiitmDocumentContent() {
         <AssessmentHeroLimitBanner allowance={allowance} />
       )}
 
-      {isCompletedDocument ? null : published ? (
+      {published ? (
         <div className="flex flex-col gap-3">
           <PublishedConfirmationBanner />
           {/* Stripped-back reuse banner — same RelinkDropdown as the draft
@@ -462,15 +507,34 @@ export function WiitmDocumentContent() {
               <p className="text-lg font-semibold text-purple-900 flex items-center gap-2">
                 Assessment Hero Draft
                 {pendingCount > 0 && (
-                  <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                  <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-sm font-semibold text-amber-800">
                     {pendingCount} {pendingCount === 1 ? 'field' : 'fields'} to review
                   </span>
                 )}
+                {/* Conflicts counted on their own, so they can't hide among routine suggestions — and it takes you to the next one. */}
+                {conflictCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={goToNextConflict}
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-100 px-2.5 py-0.5 text-sm font-semibold text-rose-800 hover:bg-rose-200 cursor-pointer"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                    {conflictCount} {conflictCount === 1 ? 'conflict' : 'conflicts'}
+                    <span className="sr-only">— go to the next one</span>
+                  </button>
+                )}
               </p>
 
-              {linkedRecording ? (
+              {runSources.length > 1 ? (
+                // More than one source in the run (a file and a recording, say): name them all, in the order merged.
                 <p className="text-body text-purple-800 mt-0.5">
-                  Generated from <strong>{linkedRecording.label}</strong>, recorded{' '}
+                  Updated from {runSources.map((name, i) => (
+                    <Fragment key={name}>{i > 0 && (i === runSources.length - 1 ? ' and ' : ', ')}<strong>{name}</strong></Fragment>
+                  ))}, merged in that order — please review before accepting.
+                </p>
+              ) : linkedRecording ? (
+                <p className="text-body text-purple-800 mt-0.5">
+                  {isUpdate ? 'Updated from' : 'Generated from'} <strong>{linkedRecording.label}</strong>, recorded{' '}
                   <strong>
                     {linkedRecording.recordingMeta.split(' · ')[0]} at{' '}
                     {linkedRecording.recordingMeta.split(' · ')[1].split('–')[0]}
@@ -511,7 +575,7 @@ export function WiitmDocumentContent() {
                 icon={<Send className="w-4 h-4" />}
                 disabled={pendingReview}
                 title={pendingReview ? 'Accept the outstanding drafted fields before publishing' : undefined}
-                onClick={() => setPublished(true)}
+                onClick={publish}
               >
                 Publish
               </Button>
@@ -524,7 +588,11 @@ export function WiitmDocumentContent() {
         <div className="flex items-center justify-between gap-3 rounded-lg border border-purple-200 bg-purple-50 px-4 py-2.5 shadow">
           <div className="flex items-center gap-2.5 min-w-0">
             <img src={assessmentHeroIconUrl} className="w-6 h-6 flex-shrink-0" alt="Assessment Hero" />
-            <p className="text-body font-medium text-purple-900 truncate">Assessment Hero - AI-powered document drafts from audio recordings</p>
+            <p className="text-body font-medium text-purple-900 truncate">
+              {isCompletedDocument
+                ? 'Assessment Hero - update this document from a recording'
+                : 'Assessment Hero - AI-powered document drafts from audio recordings'}
+            </p>
           </div>
 
           <DropdownMenu>
@@ -606,6 +674,7 @@ export function WiitmDocumentContent() {
                   onChange={updated => updateGroupFields(group.fieldIds, updated)}
                   transcript={linkedRecording?.transcript ?? []}
                   audioUrl={linkedRecording?.audioUrl}
+                  draftSourceCount={countDraftSources(fields)}
                 />
               )}
             </div>

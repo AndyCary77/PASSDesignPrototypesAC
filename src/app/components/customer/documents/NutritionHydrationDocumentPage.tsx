@@ -5,13 +5,13 @@ import { Button } from '../../buttons/Button';
 import { useCustomer } from '../../../data/CustomerContext';
 import type { CustomerProfile } from '../../../data/customers';
 import {
+  countDraftSources,
   FormFieldsView, countPendingReview, PublishedConfirmationBanner, resolveRecording, type FormField,
 } from '../CareBridgePage';
 import { DocumentTabs } from './DocumentTabs';
 import { AssessmentHeroLimitNotice, isAssessmentHeroLimitReached, LIMIT_REACHED_TITLE } from './AssessmentHeroLimitBanner';
 import { AssessmentHeroSourceIndicator, UpdateDocumentDialog, UpdateNoChangesNotice, UpdateProblemsNotice, describeSources, getSourceProblem, type FileProblem, type PickerSeed, type UpdateSource } from './UpdateDocumentBanner';
 import { DocumentUpdateProgress, UPDATE_COMPLETE_HOLD_MS } from './UpdateProgress';
-import { needsChoice } from './sourceMerge';
 import { NUTRITION_DEMOS, PERSONAL_CARE_DEMOS, demoSource, type Demo } from './demoLinks';
 import { CUSTOMER_FILES } from '../../../data/customerFiles';
 import {
@@ -434,6 +434,7 @@ export function NutritionDocumentContent() {
                   transcript={citedRecording?.transcript ?? []}
                   audioUrl={citedRecording?.audioUrl}
                   hideSourceTag={config.hideFieldSourceTag}
+                  draftSourceCount={countDraftSources(fields)}
                 />
               )}
             </div>

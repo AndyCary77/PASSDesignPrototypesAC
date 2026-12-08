@@ -8,6 +8,7 @@ import type { PickerSeed, UpdateSource } from './UpdateDocumentBanner';
 //   Arthur's plan   /customers/arthur-barrington/documents/care-plan?demo=<name>
 //   Vera's form     /customers/vera-bramwell/documents/nutrition?demo=<name>
 //   Vera's personal care  /customers/vera-bramwell/documents/personal-care?demo=<name>
+//   Vera's What Is Important To Me  /customers/vera-bramwell/documents/wiitm?demo=<name>
 //
 // Each state is built the way the real flow would build it (same engine, same review UI), just without the clicks.
 // A link applies once, on load, to the page's fresh state — open it in a new tab rather than after other changes.
@@ -27,7 +28,9 @@ export const CARE_PLAN_DEMOS: Record<string, Demo> = {
   picker: { picker: { open: true, kind: 'file', recordingIds: ['review6'], fileIds: ['ab-1', 'ab-4'], scrollToUnsupported: true } },
   // A draft from one file: amber fields, Check source, per-field Accept / Discard, Discard draft, Publish.
   draft: { sources: ['file:ab-1'] },
-  // Sources that disagree: newest wins (Smoker), undated (Pets), legal document kept (DNAR location). Section 6 has the removal.
+  // Sources that disagree (AIOP-26206 — newest answer in the field, what it replaced recorded beside it): single-answer
+  // conflicts (Smoker, Pets), a free-text conflict where the legal document's answer is kept (DNAR location), and
+  // Section 6, where the GP list's "co-codamol PRN" replaces the discharge summary's "stopped".
   conflicts: { sources: ['file:ab-1', 'file:ab-2', 'file:ab-3', 'file:ab-4', 'file:ab-5', 'file:ab-10'] },
   // Files that can't be read — scanned, password-protected, damaged — alongside one that can.
   failures: { sources: ['file:ab-1', 'file:ab-8', 'file:ab-9', 'file:ab-6'] },
@@ -42,6 +45,14 @@ export const NUTRITION_DEMOS: Record<string, Demo> = {
   // Her Initial Assessment recording and three files: four fields where the newer file's answer wins over the recording's.
   conflicts: { sources: ['recording:initial', 'file:vb-1', 'file:vb-2', 'file:vb-3'] },
   failures: { sources: ['file:vb-2', 'file:vb-6', 'file:vb-7'] },
+};
+
+export const WIITM_DEMOS: Record<string, Demo> = {
+  // Her completed form updated from her social worker's letter and then her 3-Month Review recording, in one run
+  // (AIOP-26206): living arrangements is a three-way conflict (form, letter and recording all disagree), pets a
+  // two-way one, and social activities only adds (merged, nothing flagged). Picking just the recording from the
+  // page's "Add a recording" gives the same without the letter.
+  conflicts: { sources: ['file:vb-9', 'recording:wiitm-review3'] },
 };
 
 export const PERSONAL_CARE_DEMOS: Record<string, Demo> = {

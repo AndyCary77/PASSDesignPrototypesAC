@@ -6,6 +6,7 @@ import { useScrolled } from '../../hooks/useScrolled';
 import { useCustomer } from '../../data/CustomerContext';
 import type { CustomerProfile } from '../../data/customers';
 import {
+  countDraftSources,
   FormFieldsView,
   isFieldCaptured,
   resolveRecording,
@@ -415,6 +416,7 @@ export function AboutMePage() {
             onChange={updated => setFields(fields.map(f => updated.find(u => u.id === f.id) ?? f))}
             transcript={citedRecording?.transcript ?? []}
             audioUrl={citedRecording?.audioUrl}
+            draftSourceCount={countDraftSources(fields)}
           />
         ) : (
           record.fields.map(field => (

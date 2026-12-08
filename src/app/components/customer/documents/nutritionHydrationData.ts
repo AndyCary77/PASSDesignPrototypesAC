@@ -1,7 +1,7 @@
 import { resolveRecording, type FormField, type ItemUpdate, type TranscriptReference } from '../CareBridgePage';
 import type { UpdateSource } from './UpdateDocumentBanner';
 import { getSourceMeta } from './carePlanUpdate';
-import { resolveCandidates, sortOldestFirst, type ConflictValue, type SourceExtract, type SourceRef } from './sourceMerge';
+import { mergeCandidates, type Candidate, type SourceExtract, type SourceRef } from './sourceMerge';
 
 // "Nutrition and Hydration Assessment" — Vera Bramwell's incomplete assessment, the scenario for filling a blank
 // document from a recording OR a file. It starts with every field empty; picking a source drafts in only the answers
@@ -68,6 +68,8 @@ export const NUTRITION_GROUPS: NutritionGroup[] = [
 export type FillPatch = Record<string, Pick<FormField, 'value' | 'rows' | 'sourceLines'> & {
   /** Item groups: where each added item (parallel to `rows`) came from; falls back to `sourceLines`. */
   itemSourceLines?: TranscriptReference[][];
+  /** Free text that contradicts another source's answer (the model's call in the product) — recorded as a conflict. */
+  contradicts?: boolean;
 }>;
 
 /** Where in each file an answer came from — what Check source shows. Keyed `file:<id>` then by field id. */
@@ -111,7 +113,8 @@ const FILL_FROM_FILE: Record<string, FillPatch> = {
   'file:vb-1': {
     allergies: { value: 'Vera has no known food allergies or intolerances and is not on a special diet.' },
     preferences: { value: 'Vera likes porridge, soup, fish fingers with mash and tinned peaches, and tea with one sugar. She does not like spicy food or cold sandwiches.' },
-    'meal-prep': { value: 'Vera can no longer cook safely because of her arthritis and her hip, and cannot carry a hot plate. Carers prepare her breakfast and heat a lunchtime meal. Her son Paul brings her evening meal on Wednesdays and Sundays.' },
+    // Contradicts the recording, where Paul does every evening meal: here it's only Wednesdays and Sundays.
+    'meal-prep': { value: 'Vera can no longer cook safely because of her arthritis and her hip, and cannot carry a hot plate. Carers prepare her breakfast and heat a lunchtime meal. Her son Paul brings her evening meal on Wednesdays and Sundays.', contradicts: true },
     'meals-plan': {
       rows: [
         ['8:00 am', 'Breakfast', 'Carer prepares porridge and a cup of tea, and sits with Vera while she eats'],
@@ -183,10 +186,9 @@ const keyOf = (r: Pick<SourceRef, 'type' | 'id'>) => `${r.type}:${r.id}`;
 
 /**
  * Applies a fill from one or more sources: each field any of them has an answer for is drafted in and goes to pending
- * review, remembering what it was (blank) so it can be discarded on its own. Where sources give different answers
- * for a field the rules in sourceMerge.ts decide — the newest source by its own date wins and the disagreement is
- * flagged, a legal document is kept, and where a date can't be trusted nothing is picked until the reviewer chooses.
- * Returns how many fields got an answer.
+ * review, remembering what it was (blank) so it can be discarded on its own. Sources merge in the order they were
+ * added. Where they give different answers for a field the rules in sourceMerge.ts apply (AIOP-26206): the field
+ * takes the newest answer and the ones it replaced are recorded as the conflict. Returns how many fields got an answer.
  */
 export function applyNutritionFill(
   fields: FormField[],
@@ -196,18 +198,18 @@ export function applyNutritionFill(
   fileExtracts: Record<string, Record<string, { location: string; text: string }>> = FILE_EXTRACTS,
 ): { fields: FormField[]; filled: number; items: number } {
   const runId = `fill-${Date.now()}`;
-  const ordered = sortOldestFirst(found.map(f => ({ ...f, ref: toRef(f.source), ...getSourceMeta(customerId, f.source) })));
+  const ordered = found.map(f => ({ ...f, ref: toRef(f.source), ...getSourceMeta(customerId, f.source) }));
 
   let filled = 0;
   const next = fields.map(f => {
-    const candidates: ConflictValue[] = [];
+    const candidates: Candidate[] = [];
     const extracts: SourceExtract[] = [];
     for (const run of ordered) {
       const answer = run.patch[f.id];
       if (!answer) continue;
       candidates.push({
-        ...run.ref, date: run.date, dateUncertain: run.dateUncertain, legal: run.legal,
-        value: answer.value, rows: answer.rows,
+        source: run.ref, date: run.date, dateUncertain: run.dateUncertain, legal: run.legal,
+        value: answer.value, rows: answer.rows, contradicts: answer.contradicts,
         text: answer.rows ? answer.rows.map(r => r.join(' · ')).join('; ') : (answer.value ?? ''),
       });
       const base = { source: run.ref, date: run.date, dateUncertain: run.dateUncertain };
@@ -223,24 +225,26 @@ export function applyNutritionFill(
     if (candidates.length === 0) return f;
     filled++;
 
-    const { chosen, conflict } = resolveCandidates(candidates);
-    const keep = conflict?.resolution === 'undated';
-    const chosenRun = chosen && ordered.find(o => keyOf(o.ref) === keyOf(chosen));
-    const sources = candidates.map(({ type, id, label }) => ({ type, id, label })).filter((s, i, all) => all.findIndex(o => keyOf(o) === keyOf(s)) === i);
+    const kind = f.type === 'text' || f.type === 'textarea' ? 'text' : 'value';
+    const { value, rows: mergedRows, conflict } = mergeCandidates(candidates, kind, { value: f.value, rows: f.rows });
+    // The source whose answer the field now holds (the last one, or a legal document's) — for Check transcript.
+    const chosenCandidate = [...candidates].reverse().find(c => c.value === value && JSON.stringify(c.rows ?? null) === JSON.stringify(mergedRows ?? null)) ?? candidates[candidates.length - 1];
+    const chosenRun = ordered.find(o => keyOf(o.ref) === keyOf(chosenCandidate.source));
+    const sources = candidates.map(c => c.source).filter((s, i, all) => all.findIndex(o => keyOf(o) === keyOf(s)) === i);
     const update: ItemUpdate = {
       id: runId,
       sourceLabel: sources.map(s => s.label).join(', '),
-      sourceKind: candidates[candidates.length - 1].type,
-      sourceId: candidates[candidates.length - 1].id,
+      sourceKind: candidates[candidates.length - 1].source.type,
+      sourceId: candidates[candidates.length - 1].source.id,
       recordingId: chosenRun?.source.type === 'recording' ? chosenRun.source.id : undefined,
       sources, extracts, conflict, fill: true,
       previous: { value: f.value, rows: f.rows, reviewed: f.reviewed },
     };
-    const rows = keep ? f.rows : chosen?.rows ?? f.rows;
+    const rows = mergedRows ?? f.rows;
     const fromRecording = chosenRun?.source.type === 'recording' ? chosenRun.patch[f.id] : undefined;
     return {
       ...f,
-      value: keep ? f.value : chosen?.value ?? f.value,
+      value: value ?? f.value,
       rows,
       // An item group has no Accept of its own: every item Assessment Hero added is reviewed individually.
       reviewed: f.itemColumns ? undefined : false,

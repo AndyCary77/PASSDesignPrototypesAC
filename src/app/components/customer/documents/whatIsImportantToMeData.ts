@@ -1,4 +1,5 @@
-import type { FormField } from '../CareBridgePage';
+import type { FormField, Recording } from '../CareBridgePage';
+import { mergeCandidates, parseSourceDate, type SourceExtract, type SourceRef } from './sourceMerge';
 
 // "What Is Important To Me" — content taken from a real example of this
 // assessment form. Every field starts blank; WIITM_FIELD_VALUES below is
@@ -104,3 +105,134 @@ export const WIITM_GROUPS: WiitmGroup[] = [
   { subheading: 'Other', fieldIds: ['othersupport'] },
   { fieldIds: ['allergies_unrelated_to_nhm'] },
 ];
+
+// ─── Updating a completed form from later sources (AIOP-26206 conflicts demo) ──────────────────────────────────────
+// Vera's form was completed in August. Her 3-Month Review recording (CareBridgePage, VERA_WIITM_REVIEW_TRANSCRIPT)
+// has something new for three of its fields:
+//  • Living arrangements — contradicts it ("I live with my husband and my son" → she lives alone now). The recording
+//    is right; accepting is the correct call, but the reviewer should see what's being replaced.
+//  • Pets — contradicts it ("I don't like pets. I have allergies" → Paul's dog visits and she doesn't mind him). Both
+//    are partly true: accepting as suggested would drop her allergy, so the right move is to edit, then accept.
+//  • Social activities — only adds to it (a Thursday lunch club), so it merges with nothing flagged.
+// Her social worker's review letter (file vb-9, 20 Nov) has one thing: that Paul was staying with her after her
+// husband moved out. Run together with the recording (the `?demo=conflicts` link adds the letter first), living
+// arrangements becomes the one three-way conflict on the form: the form, the letter and the recording all disagree.
+// `contradicts` stands in for the model's judgement; `value` is the answer the model would write, in her voice.
+interface WiitmFieldUpdate {
+  value: string;
+  contradicts?: boolean;
+  /** Recordings: the transcript line it came from. */
+  line?: number;
+  /** The source's own words — a transcript excerpt, or a passage of the file. */
+  highlight: string;
+  /** Files: where in the file. */
+  location?: string;
+}
+
+/** Keyed by customer, then source (`recording:<id>` / `file:<id>`), then field id. */
+const WIITM_UPDATES: Record<string, Record<string, Record<string, WiitmFieldUpdate>>> = {
+  'vera-bramwell': {
+    'recording:wiitm-review3': {
+      living_arrangements: {
+        value: "I live on my own now. My husband moved into Greenacres Nursing Home in November, and my son Paul has his own flat in Wilnecote.",
+        contradicts: true,
+        line: 1,
+        highlight: "It's just me now. My husband went into Greenacres Nursing Home in November, and Paul's got his own flat over in Wilnecote.",
+      },
+      social_activities: {
+        value: "I've started going to the lunch club at the church hall on Thursdays. My son Paul drops me off.",
+        line: 3,
+        highlight: "I've started going to the lunch club at the church hall on Thursdays — Paul drops me off.",
+      },
+      pets: {
+        value: "My son Paul brings his dog Biscuit when he visits on Sundays. I don't mind him.",
+        contradicts: true,
+        line: 5,
+        highlight: "Paul brings his dog Biscuit when he comes on a Sunday. I don't mind him, he's a good boy.",
+      },
+    },
+    'file:vb-9': {
+      living_arrangements: {
+        value: "I live with my son Paul, who has been staying with me since my husband moved into Greenacres Nursing Home in November.",
+        contradicts: true,
+        location: 'Page 1 — Home circumstances',
+        highlight: "Mr Bramwell moved into Greenacres Nursing Home on 3 November. Her son Paul has been staying with her since, while she settles.",
+      },
+    },
+  },
+};
+
+/** Whether this recording has anything authored for this customer's What Is Important To Me. */
+export function hasWiitmUpdate(customerId: string, recordingId: string): boolean {
+  return !!WIITM_UPDATES[customerId]?.[`recording:${recordingId}`];
+}
+
+/** A source to update the form from: a recording, or a file from the Files tab. */
+export type WiitmSource =
+  | { type: 'recording'; recording: Recording }
+  | { type: 'file'; id: string; name: string; date?: string };
+
+/**
+ * Merges one or more sources into the form as it stands, in the order given (AIOP-25366 / AIOP-26206): each field
+ * any of them has something for goes back to pending review and remembers what it was; where answers contradict,
+ * the field takes the last one and records every answer that disagreed as the conflict. Fields none of them covered
+ * are left alone.
+ */
+export function applyWiitmUpdate(fields: FormField[], customerId: string, sources: WiitmSource[]): FormField[] {
+  const runs = sources
+    .map(src => {
+      const key = src.type === 'recording' ? `recording:${src.recording.id}` : `file:${src.id}`;
+      const ref: SourceRef = src.type === 'recording'
+        ? { type: 'recording', id: src.recording.id, label: src.recording.label }
+        : { type: 'file', id: src.id, label: src.name };
+      const date = src.type === 'recording' ? parseSourceDate(src.recording.recordingMeta) : src.date;
+      return { src, ref, date, updates: WIITM_UPDATES[customerId]?.[key] };
+    })
+    .filter(r => r.updates);
+  if (!runs.length) return fields;
+  const runId = `upd-${Date.now()}`;
+  return fields.map(f => {
+    const mine = runs.filter(r => r.updates![f.id]);
+    if (!mine.length) return f;
+    const candidates = mine.map(r => {
+      const u = r.updates![f.id];
+      return { source: r.ref, date: r.date, value: u.value, text: u.value, contradicts: u.contradicts };
+    });
+    const extracts: SourceExtract[] = mine.map(r => {
+      const u = r.updates![f.id];
+      const location = r.src.type === 'recording'
+        ? `Transcript, ${r.src.recording.transcript[u.line ?? 0]?.time ?? ''}`
+        : u.location;
+      return { source: r.ref, date: r.date, location, text: u.highlight };
+    });
+    const merged = mergeCandidates(candidates, 'text', { value: f.value });
+    // Check transcript follows the last recording that said something about this field.
+    const lastRecording = [...mine].reverse().find(r => r.src.type === 'recording');
+    const recordingUpdate = lastRecording?.updates![f.id];
+    const last = mine[mine.length - 1];
+    return {
+      ...f,
+      value: merged.value ?? f.value,
+      reviewed: false,
+      reviewedBy: undefined,
+      reviewedAt: undefined,
+      sourceLines: recordingUpdate?.line !== undefined ? [{ index: recordingUpdate.line, highlight: recordingUpdate.highlight }] : undefined,
+      update: {
+        id: runId,
+        sourceLabel: mine.map(r => r.ref.label).join(', '),
+        sourceKind: last.ref.type,
+        sourceId: last.ref.id,
+        recordingId: lastRecording?.ref.id,
+        sources: mine.map(r => r.ref),
+        extracts,
+        conflict: merged.conflict,
+        previous: { value: f.value, reviewed: f.reviewed, reviewedBy: f.reviewedBy, reviewedAt: f.reviewedAt, sourceLines: f.sourceLines },
+      },
+    };
+  });
+}
+
+/** Publish: the update is now part of the finished form — no draft markers left. */
+export function publishWiitmFields(fields: FormField[]): FormField[] {
+  return fields.map(f => (f.update ? { ...f, update: undefined } : f));
+}
