@@ -1,4 +1,7 @@
-import { Link } from 'react-router';
+import { useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { Search, X } from 'lucide-react';
+import { Button } from './buttons/Button';
 
 // The prototype index. Organised by what you're demoing, not by where a page lives:
 //  • Assessment Hero first (most of the active work), split into its journeys — drafting from a recording, drafting
@@ -335,23 +338,167 @@ function Group({ title, sections, external, columns = 'md:columns-2' }: { title:
   );
 }
 
+// ─── Filters ──────────────────────────────────────────────────────────────────────────────────────────────────────
+// Area (the four groups), a ticket, and free-text search. All three live in the URL (?area=&ticket=&q=) so a
+// filtered view can be shared — "here are all the AIOP-24513 screens". Search also matches each link's URL, so a
+// customer's name finds every page on them even where the line doesn't name them.
+
+type AreaKey = 'ah' | 'desktop' | 'mobile' | 'components';
+
+interface Area {
+  key: AreaKey;
+  title: string;
+  sections: Section[];
+  external?: boolean;
+}
+
+const AREAS: Area[] = [
+  { key: 'ah', title: 'Assessment Hero', sections: ASSESSMENT_HERO },
+  { key: 'desktop', title: 'Desktop', sections: PRODUCT },
+  { key: 'mobile', title: 'Mobile', sections: MOBILE, external: true },
+  { key: 'components', title: 'Components', sections: COMPONENTS },
+];
+
+const TICKETS = [...new Set(AREAS.flatMap(a => a.sections.flatMap(s => s.items.map(i => i.ticket)).filter((t): t is string => !!t)))].sort();
+
+const normalise = (t: string) => t.toLowerCase().replace(/[-_/?=&.]+/g, ' ');
+
+function itemText(area: Area, section: Section, item: Item) {
+  return normalise(
+    [area.title, section.title, section.intro, item.label, item.note, item.ticket, item.to, ...(item.variants ?? []).flatMap(v => [v.label, v.to])]
+      .filter(Boolean)
+      .join(' '),
+  );
+}
+
+function filterSections(area: Area, terms: string[], ticket: string): Section[] {
+  return area.sections
+    .map(section => ({
+      ...section,
+      items: section.items.filter(
+        item => (!ticket || item.ticket === ticket) && terms.every(t => itemText(area, section, item).includes(t)),
+      ),
+    }))
+    .filter(section => section.items.length > 0);
+}
+
+const countItems = (sections: Section[]) => sections.reduce((n, s) => n + s.items.length, 0);
+
+const SELECT =
+  'h-9 rounded-lg border border-gray-200 bg-white pl-3 pr-8 text-body text-gray-900 focus:outline-none focus:border-[rgb(154,38,214)] focus:ring-1 focus:ring-[rgb(154,38,214)] cursor-pointer';
+
 export function LandingPage() {
+  const [params, setParams] = useSearchParams();
+  const area = (AREAS.some(a => a.key === params.get('area')) ? params.get('area') : 'all') as AreaKey | 'all';
+  const ticket = TICKETS.includes(params.get('ticket') ?? '') ? params.get('ticket')! : '';
+  const query = params.get('q') ?? '';
+
+  const set = (key: string, value: string) =>
+    setParams(
+      prev => {
+        const next = new URLSearchParams(prev);
+        if (value) next.set(key, value);
+        else next.delete(key);
+        return next;
+      },
+      { replace: true },
+    );
+
+  const terms = useMemo(() => normalise(query).split(/\s+/).filter(Boolean), [query]);
+  // Every area filtered by search + ticket, so the area buttons can show how many lines each would give.
+  const filtered = useMemo(
+    () => AREAS.map(a => ({ ...a, sections: filterSections(a, terms, ticket) })),
+    [terms, ticket],
+  );
+  const shown = area === 'all' ? filtered : filtered.filter(a => a.key === area);
+  const total = countItems(shown.flatMap(a => a.sections));
+  const anyFilter = area !== 'all' || !!ticket || terms.length > 0;
+
+  const areaButton = (key: AreaKey | 'all', label: string, count: number) => (
+    <Button
+      key={key}
+      size="sm"
+      variant={area === key ? 'primary' : 'tertiary'}
+      aria-pressed={area === key}
+      onClick={() => set('area', key === 'all' ? '' : key)}
+    >
+      {label}
+      <span className={`text-sm ${area === key ? 'text-white/85' : 'text-gray-500'}`}>{count}</span>
+    </Button>
+  );
+
+  const left = shown.filter(a => a.key === 'ah' || a.key === 'desktop');
+  const right = shown.filter(a => a.key === 'mobile' || a.key === 'components');
+  const hasLeft = left.some(a => a.sections.length > 0);
+  const hasRight = right.some(a => a.sections.length > 0);
+  const group = (a: Area, columns?: string) =>
+    a.sections.length > 0 && <Group key={a.key} title={a.title} sections={a.sections} external={a.external} columns={columns} />;
+
   return (
     <div className="max-w-[1600px] w-full mx-auto px-8 py-12">
       <h1 className="text-2xl font-bold text-gray-900">PASS UX — Prototypes</h1>
-      <p className="mt-1 mb-8 text-body text-gray-600">
+      <p className="mt-1 text-body text-gray-600">
         Grouped by what you’re showing. Chips under a link open the same scenario in another state.
       </p>
-      <div className="flex flex-col xl:flex-row gap-8 items-start">
-        <div className="flex-1 min-w-0 flex flex-col gap-8">
-          <Group title="Assessment Hero" sections={ASSESSMENT_HERO} />
-          <Group title="Desktop" sections={PRODUCT} />
+
+      <div className="mt-6 mb-8 flex flex-col gap-3" role="search" aria-label="Filter prototypes">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative w-full sm:w-96">
+            <Search aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500 pointer-events-none" />
+            <input
+              type="search"
+              value={query}
+              onChange={e => set('q', e.target.value)}
+              placeholder="Search by page, customer or ticket"
+              aria-label="Search prototypes"
+              className="w-full h-9 pl-9 pr-3 bg-white border border-gray-200 rounded-lg text-body text-gray-900 placeholder:text-gray-500 focus:outline-none focus:border-[rgb(154,38,214)] focus:ring-1 focus:ring-[rgb(154,38,214)]"
+            />
+          </div>
+          <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+            Ticket
+            <select value={ticket} onChange={e => set('ticket', e.target.value)} className={SELECT}>
+              <option value="">All tickets</option>
+              {TICKETS.map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </label>
+          {anyFilter && (
+            <Button size="sm" variant="tertiary" icon={<X className="w-4 h-4" />} onClick={() => setParams({}, { replace: true })}>
+              Clear filters
+            </Button>
+          )}
         </div>
-        <div className="w-full xl:w-80 flex-shrink-0 flex flex-col gap-8">
-          <Group title="Mobile" sections={MOBILE} external columns="" />
-          <Group title="Components" sections={COMPONENTS} columns="" />
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Area">
+          {areaButton('all', 'All', countItems(filtered.flatMap(a => a.sections)))}
+          {filtered.map(a => areaButton(a.key, a.title, countItems(a.sections)))}
         </div>
+        {anyFilter && (
+          <p className="text-sm text-gray-600" aria-live="polite">
+            {total === 1 ? '1 prototype' : `${total} prototypes`}
+          </p>
+        )}
       </div>
+
+      {total === 0 ? (
+        <div className="bg-white rounded-[10px] border border-gray-200 shadow-sm p-8 text-center">
+          <p className="text-body text-gray-700">Nothing matches these filters.</p>
+          <Button className="mt-4" size="sm" variant="secondary" onClick={() => setParams({}, { replace: true })}>
+            Clear filters
+          </Button>
+        </div>
+      ) : area !== 'all' ? (
+        // One area on its own gets the full width.
+        <div className="flex flex-col gap-8">{shown.map(a => group(a, 'md:columns-2 2xl:columns-3'))}</div>
+      ) : (
+        <div className="flex flex-col xl:flex-row gap-8 items-start">
+          {hasLeft && <div className="flex-1 min-w-0 flex flex-col gap-8">{left.map(a => group(a))}</div>}
+          {hasRight && (
+            // A narrow side column beside Assessment Hero/Desktop; full width when a search leaves only these.
+            <div className={`w-full flex flex-col gap-8 ${hasLeft ? 'xl:w-80 flex-shrink-0' : ''}`}>
+              {right.map(a => group(a, hasLeft ? '' : 'md:columns-2 2xl:columns-3'))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
