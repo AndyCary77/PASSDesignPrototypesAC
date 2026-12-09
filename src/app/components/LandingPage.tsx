@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Search, X } from 'lucide-react';
+import { Monitor, Search, Smartphone, X } from 'lucide-react';
 import { Button } from './buttons/Button';
 
 // The prototype index. Organised by what you're demoing, not by where a page lives:
@@ -228,7 +228,9 @@ const PRODUCT: Section[] = [
   },
 ];
 
-const MOBILE: Section[] = [
+// Mobile's Assessment Hero section is kept apart so the Assessment Hero filter can show it beside the desktop
+// screens; everywhere else it's simply the first Mobile section.
+const MOBILE_AH: Section[] = [
   {
     title: 'Assessment Hero',
     items: [
@@ -237,6 +239,9 @@ const MOBILE: Section[] = [
       { label: 'View the form while recording', to: '/src/app/components/mobile/carebridge/?customer=arthur&templates=careplan', note: 'Care and Support Plan' },
     ],
   },
+];
+
+const MOBILE: Section[] = [
   {
     title: 'Customers and employees',
     items: [
@@ -327,10 +332,20 @@ function SectionCard({ section, external }: { section: Section; external?: boole
   );
 }
 
-function Group({ title, sections, external, columns = 'md:columns-2' }: { title: string; sections: Section[]; external?: boolean; columns?: string }) {
+type Platform = 'desktop' | 'mobile';
+
+const PLATFORM_ICON: Record<Platform, React.ReactNode> = {
+  desktop: <Monitor aria-hidden="true" className="w-4 h-4" />,
+  mobile: <Smartphone aria-hidden="true" className="w-4 h-4" />,
+};
+
+function Group({ title, platform, sections, external, columns = 'md:columns-2' }: GroupSpec) {
   return (
     <div>
-      <h2 className="text-sm font-semibold text-gray-600 uppercase tracking-widest mb-3">{title}</h2>
+      <h2 className="flex items-center gap-2 text-sm font-semibold text-gray-600 uppercase tracking-widest mb-3">
+        {platform && PLATFORM_ICON[platform]}
+        {title}
+      </h2>
       <div className={`${columns} gap-5`}>
         {sections.map(s => <SectionCard key={s.title} section={s} external={external} />)}
       </div>
@@ -339,44 +354,110 @@ function Group({ title, sections, external, columns = 'md:columns-2' }: { title:
 }
 
 // ─── Filters ──────────────────────────────────────────────────────────────────────────────────────────────────────
-// Area (the four groups), a ticket, and free-text search. All three live in the URL (?area=&ticket=&q=) so a
-// filtered view can be shared — "here are all the AIOP-24513 screens". Search also matches each link's URL, so a
-// customer's name finds every page on them even where the line doesn't name them.
+// Area, a ticket, and free-text search. All three live in the URL (?area=&ticket=&q=) so a filtered view can be
+// shared — "here are all the AIOP-24513 screens". Search also matches each link's URL, so a customer's name finds
+// every page on them even where the line doesn't name them.
+//
+// Areas cut two ways: Assessment Hero is a workstream, so it shows its Desktop and Mobile screens side by side;
+// Desktop and Mobile are platforms, so each shows everything on that platform, Assessment Hero included.
 
 type AreaKey = 'ah' | 'desktop' | 'mobile' | 'components';
 
-interface Area {
-  key: AreaKey;
-  title: string;
+interface Block {
+  key: string;
+  workstream: 'ah' | 'product' | 'components';
+  platform: Platform;
   sections: Section[];
-  external?: boolean;
 }
 
-const AREAS: Area[] = [
-  { key: 'ah', title: 'Assessment Hero', sections: ASSESSMENT_HERO },
-  { key: 'desktop', title: 'Desktop', sections: PRODUCT },
-  { key: 'mobile', title: 'Mobile', sections: MOBILE, external: true },
-  { key: 'components', title: 'Components', sections: COMPONENTS },
+const BLOCKS: Block[] = [
+  { key: 'ah-desktop', workstream: 'ah', platform: 'desktop', sections: ASSESSMENT_HERO },
+  { key: 'ah-mobile', workstream: 'ah', platform: 'mobile', sections: MOBILE_AH },
+  { key: 'product-desktop', workstream: 'product', platform: 'desktop', sections: PRODUCT },
+  { key: 'product-mobile', workstream: 'product', platform: 'mobile', sections: MOBILE },
+  { key: 'components', workstream: 'components', platform: 'desktop', sections: COMPONENTS },
 ];
 
-const TICKETS = [...new Set(AREAS.flatMap(a => a.sections.flatMap(s => s.items.map(i => i.ticket)).filter((t): t is string => !!t)))].sort();
+const AREAS: { key: AreaKey; title: string }[] = [
+  { key: 'ah', title: 'Assessment Hero' },
+  { key: 'desktop', title: 'Desktop' },
+  { key: 'mobile', title: 'Mobile' },
+  { key: 'components', title: 'Components' },
+];
+
+const inArea = (b: Block, area: AreaKey | 'all') =>
+  area === 'all' ||
+  (area === 'ah' && b.workstream === 'ah') ||
+  (area === 'components' && b.workstream === 'components') ||
+  ((area === 'desktop' || area === 'mobile') && b.workstream !== 'components' && b.platform === area);
+
+interface GroupSpec {
+  title: string;
+  platform?: Platform;
+  sections: Section[];
+  external?: boolean;
+  columns?: string;
+}
+
+/** The groups for each area, split into the main column and the narrow side column. */
+function layout(area: AreaKey | 'all', blocks: Record<string, Section[]>): { main: GroupSpec[]; side: GroupSpec[] } {
+  const ahDesktop = blocks['ah-desktop'];
+  const ahMobile = blocks['ah-mobile'];
+  const productDesktop = blocks['product-desktop'];
+  const allMobile = [...ahMobile, ...blocks['product-mobile']];
+  const components = blocks['components'];
+  switch (area) {
+    case 'ah':
+      return {
+        main: [{ title: 'Desktop', platform: 'desktop', sections: ahDesktop }],
+        side: [{ title: 'Mobile', platform: 'mobile', sections: ahMobile, external: true }],
+      };
+    case 'desktop':
+      return {
+        main: [
+          { title: 'Assessment Hero', platform: 'desktop', sections: ahDesktop },
+          { title: 'Product', platform: 'desktop', sections: productDesktop },
+        ],
+        side: [],
+      };
+    case 'mobile':
+      return { main: [{ title: 'Mobile', platform: 'mobile', sections: allMobile, external: true }], side: [] };
+    case 'components':
+      return { main: [{ title: 'Components', sections: components }], side: [] };
+    default:
+      return {
+        main: [
+          { title: 'Assessment Hero', platform: 'desktop', sections: ahDesktop },
+          { title: 'Product', platform: 'desktop', sections: productDesktop },
+        ],
+        side: [
+          { title: 'Mobile', platform: 'mobile', sections: allMobile, external: true },
+          { title: 'Components', sections: components },
+        ],
+      };
+  }
+}
+
+const TICKETS = [...new Set(BLOCKS.flatMap(b => b.sections.flatMap(s => s.items.map(i => i.ticket))).filter((t): t is string => !!t))].sort();
 
 const normalise = (t: string) => t.toLowerCase().replace(/[-_/?=&.]+/g, ' ');
 
-function itemText(area: Area, section: Section, item: Item) {
+const BLOCK_WORDS: Record<Block['workstream'], string> = { ah: 'assessment hero', product: '', components: 'components' };
+
+function itemText(block: Block, section: Section, item: Item) {
   return normalise(
-    [area.title, section.title, section.intro, item.label, item.note, item.ticket, item.to, ...(item.variants ?? []).flatMap(v => [v.label, v.to])]
+    [BLOCK_WORDS[block.workstream], block.platform, section.title, section.intro, item.label, item.note, item.ticket, item.to, ...(item.variants ?? []).flatMap(v => [v.label, v.to])]
       .filter(Boolean)
       .join(' '),
   );
 }
 
-function filterSections(area: Area, terms: string[], ticket: string): Section[] {
-  return area.sections
+function filterSections(block: Block, terms: string[], ticket: string): Section[] {
+  return block.sections
     .map(section => ({
       ...section,
       items: section.items.filter(
-        item => (!ticket || item.ticket === ticket) && terms.every(t => itemText(area, section, item).includes(t)),
+        item => (!ticket || item.ticket === ticket) && terms.every(t => itemText(block, section, item).includes(t)),
       ),
     }))
     .filter(section => section.items.length > 0);
@@ -405,16 +486,21 @@ export function LandingPage() {
     );
 
   const terms = useMemo(() => normalise(query).split(/\s+/).filter(Boolean), [query]);
-  // Every area filtered by search + ticket, so the area buttons can show how many lines each would give.
+  // Every block filtered by search + ticket, so each area button can show how many lines it would give.
   const filtered = useMemo(
-    () => AREAS.map(a => ({ ...a, sections: filterSections(a, terms, ticket) })),
+    () => Object.fromEntries(BLOCKS.map(b => [b.key, filterSections(b, terms, ticket)])) as Record<string, Section[]>,
     [terms, ticket],
   );
-  const shown = area === 'all' ? filtered : filtered.filter(a => a.key === area);
-  const total = countItems(shown.flatMap(a => a.sections));
+  const countFor = (a: AreaKey | 'all') => BLOCKS.filter(b => inArea(b, a)).reduce((n, b) => n + countItems(filtered[b.key]), 0);
+  const total = countFor(area);
   const anyFilter = area !== 'all' || !!ticket || terms.length > 0;
 
-  const areaButton = (key: AreaKey | 'all', label: string, count: number) => (
+  const { main, side } = layout(area, filtered);
+  const visible = (g: GroupSpec) => g.sections.length > 0;
+  const hasMain = main.some(visible);
+  const hasSide = side.some(visible);
+
+  const areaButton = (key: AreaKey | 'all', label: string) => (
     <Button
       key={key}
       size="sm"
@@ -423,16 +509,13 @@ export function LandingPage() {
       onClick={() => set('area', key === 'all' ? '' : key)}
     >
       {label}
-      <span className={`text-sm ${area === key ? 'text-white/85' : 'text-gray-500'}`}>{count}</span>
+      <span className={`text-sm ${area === key ? 'text-white/85' : 'text-gray-500'}`}>{countFor(key)}</span>
     </Button>
   );
 
-  const left = shown.filter(a => a.key === 'ah' || a.key === 'desktop');
-  const right = shown.filter(a => a.key === 'mobile' || a.key === 'components');
-  const hasLeft = left.some(a => a.sections.length > 0);
-  const hasRight = right.some(a => a.sections.length > 0);
-  const group = (a: Area, columns?: string) =>
-    a.sections.length > 0 && <Group key={a.key} title={a.title} sections={a.sections} external={a.external} columns={columns} />;
+  // A side column only sits beside the main one; on its own, or with one area chosen, a group takes the full width.
+  const wide = area !== 'all' && side.length === 0 ? 'md:columns-2 2xl:columns-3' : 'md:columns-2';
+  const group = (g: GroupSpec, columns?: string) => visible(g) && <Group key={g.title} {...g} columns={columns} />;
 
   return (
     <div className="max-w-[1600px] w-full mx-auto px-8 py-12">
@@ -468,8 +551,8 @@ export function LandingPage() {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Area">
-          {areaButton('all', 'All', countItems(filtered.flatMap(a => a.sections)))}
-          {filtered.map(a => areaButton(a.key, a.title, countItems(a.sections)))}
+          {areaButton('all', 'All')}
+          {AREAS.map(a => areaButton(a.key, a.title))}
         </div>
         {anyFilter && (
           <p className="text-sm text-gray-600" aria-live="polite">
@@ -485,16 +568,13 @@ export function LandingPage() {
             Clear filters
           </Button>
         </div>
-      ) : area !== 'all' ? (
-        // One area on its own gets the full width.
-        <div className="flex flex-col gap-8">{shown.map(a => group(a, 'md:columns-2 2xl:columns-3'))}</div>
       ) : (
         <div className="flex flex-col xl:flex-row gap-8 items-start">
-          {hasLeft && <div className="flex-1 min-w-0 flex flex-col gap-8">{left.map(a => group(a))}</div>}
-          {hasRight && (
-            // A narrow side column beside Assessment Hero/Desktop; full width when a search leaves only these.
-            <div className={`w-full flex flex-col gap-8 ${hasLeft ? 'xl:w-80 flex-shrink-0' : ''}`}>
-              {right.map(a => group(a, hasLeft ? '' : 'md:columns-2 2xl:columns-3'))}
+          {hasMain && <div className="flex-1 min-w-0 flex flex-col gap-8">{main.map(g => group(g, wide))}</div>}
+          {hasSide && (
+            // A narrow side column beside the main one; full width when a search leaves only these.
+            <div className={`w-full flex flex-col gap-8 ${hasMain ? 'xl:w-80 flex-shrink-0' : ''}`}>
+              {side.map(g => group(g, hasMain ? '' : 'md:columns-2 2xl:columns-3'))}
             </div>
           )}
         </div>
