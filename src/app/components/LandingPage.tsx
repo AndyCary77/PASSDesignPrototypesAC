@@ -230,26 +230,64 @@ const PRODUCT: Section[] = [
 
 // Mobile's Assessment Hero section is kept apart so the Assessment Hero filter can show it beside the desktop
 // screens; everywhere else it's simply the first Mobile section.
+// The flow is always Customer → Documents → Assessment Hero banner → select documents → record. The older
+// standalone "Assessment capture" start (mobile/carebridge/ on its own) isn't used any more, so it isn't listed;
+// carebridge/ only appears as the recording step that flow hands over to.
+const M = '/src/app/components/mobile';
+
 const MOBILE_AH: Section[] = [
   {
     title: 'Assessment Hero',
+    intro: 'Customer → Documents → Assessment Hero banner → select documents → record.',
     items: [
-      { label: 'Capture from documents', to: '/src/app/components/mobile/customer-documents/' },
-      { label: 'Assessment capture', to: '/src/app/components/mobile/carebridge/' },
-      { label: 'View the form while recording', to: '/src/app/components/mobile/carebridge/?customer=arthur&templates=careplan', note: 'Care and Support Plan' },
+      {
+        label: 'Record from a customer’s documents',
+        to: `${M}/customer-documents/`,
+        note: 'Arthur Barrington',
+        variants: [
+          { label: 'Start from Customers', to: `${M}/customers/` },
+          { label: 'Select documents open', to: `${M}/customer-documents/?picker=1` },
+          { label: 'Recordings list', to: `${M}/customer-documents/?showRecordings=1` },
+          { label: 'Offline', to: `${M}/customer-documents/?offline=1` },
+        ],
+      },
+      {
+        label: 'Recording — view the form while recording',
+        to: `${M}/carebridge/?customer=arthur&templates=careplan`,
+        note: 'Arthur Barrington · Care and Support Plan',
+      },
+      {
+        label: 'Allowance warnings',
+        ticket: 'AIOP-25747',
+        variants: [
+          { label: 'Nearly used', to: `${M}/customer-documents/?allowance=near` },
+          { label: 'Used up', to: `${M}/customer-documents/?allowance=full` },
+        ],
+      },
+      {
+        label: 'Employee documents — Assessment Hero banner',
+        to: `${M}/employee-documents/`,
+        note: 'David Buckowski · banner not wired up yet',
+        variants: [{ label: 'Recordings list', to: `${M}/employee-documents/?showRecordings=1` }],
+      },
     ],
   },
 ];
 
 const MOBILE: Section[] = [
   {
-    title: 'Customers and employees',
+    title: 'Customers',
     items: [
-      { label: 'Customers', to: '/src/app/components/mobile/customers/' },
-      { label: 'Customer menu', to: '/src/app/components/mobile/customer-menu/', note: 'Arthur Barrington' },
-      { label: 'Reasonable adjustments', to: '/src/app/components/mobile/customer-adjustments/', note: 'Arthur Barrington' },
-      { label: 'Employees', to: '/src/app/components/mobile/employees/' },
-      { label: 'Employee documents', to: '/src/app/components/mobile/employee-documents/', note: 'David Buckowski' },
+      { label: 'Customers list', to: `${M}/customers/` },
+      { label: 'Customer menu', to: `${M}/customer-menu/`, note: 'Arthur Barrington' },
+      { label: 'Reasonable adjustments', to: `${M}/customer-adjustments/`, note: 'Arthur Barrington', ticket: 'AIOP-25290' },
+    ],
+  },
+  {
+    title: 'Employees',
+    items: [
+      { label: 'Employees list', to: `${M}/employees/` },
+      { label: 'Employee documents', to: `${M}/employee-documents/`, note: 'David Buckowski' },
     ],
   },
   {
