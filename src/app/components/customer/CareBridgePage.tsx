@@ -1052,8 +1052,8 @@ const VERA_REVIEW_TASK_SUGGESTION: TaskSuggestion = {
 // ─── Vera Bramwell — 3-month review of What Is Important To Me ───────────────
 // Her What Is Important To Me was completed in August, when she lived with her husband and son. By this review her
 // husband has moved into a nursing home and her son has his own flat, so updating the form from this recording
-// contradicts two of its answers (living arrangements, pets) and adds to a third (a new lunch club) — the AIOP-26206
-// conflicts demo. Line indexes are what WIITM_UPDATES' sourceLines point at.
+// contradicts three of its answers (living arrangements, pets, and two points in her daily routine) and adds to a
+// fourth (a new lunch club) — the AIOP-26206 conflicts demo. Line indexes are what WIITM_UPDATES' sourceLines point at.
 const VERA_WIITM_REVIEW_TRANSCRIPT: TranscriptLine[] = [
   /* 0 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '10:02', text: "It's three months since you started with us, Vera, so I'd like to go back over what's important to you and check we've still got it right. Who's at home with you these days?" },
   /* 1 */ { speaker: 'Vera', role: 'customer', time: '10:03', text: "It's just me now. My husband went into Greenacres Nursing Home in November, and Paul's got his own flat over in Wilnecote." },
@@ -1061,7 +1061,9 @@ const VERA_WIITM_REVIEW_TRANSCRIPT: TranscriptLine[] = [
   /* 3 */ { speaker: 'Vera', role: 'customer', time: '10:06', text: "When I can. And I've started going to the lunch club at the church hall on Thursdays — Paul drops me off. I like that." },
   /* 4 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '10:08', text: "Lovely. Any animals about the place — yours or visiting?" },
   /* 5 */ { speaker: 'Vera', role: 'customer', time: '10:08', text: "Paul brings his dog Biscuit when he comes on a Sunday. I don't mind him, he's a good boy." },
-  /* 6 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '10:10', text: "Thank you Vera — I'll get your form updated." },
+  /* 6 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '10:09', text: "And what does a typical day look like for you now?" },
+  /* 7 */ { speaker: 'Vera', role: 'customer', time: '10:09', text: "I'm up at seven now — the carers come at half past. And I don't go out walking since the fall, I do my chair exercises after breakfast instead." },
+  /* 8 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '10:10', text: "Thank you Vera — I'll get your form updated." },
 ];
 
 // Strip the CareBridge/AI-drafted framing from a recording's Care Plan

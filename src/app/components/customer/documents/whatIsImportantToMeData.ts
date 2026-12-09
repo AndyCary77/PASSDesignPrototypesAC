@@ -114,9 +114,14 @@ export const WIITM_GROUPS: WiitmGroup[] = [
 //  • Pets — contradicts it ("I don't like pets. I have allergies" → Paul's dog visits and she doesn't mind him). Both
 //    are partly true: accepting as suggested would drop her allergy, so the right move is to edit, then accept.
 //  • Social activities — only adds to it (a Thursday lunch club), so it merges with nothing flagged.
-// Her social worker's review letter (file vb-9, 20 Nov) has one thing: that Paul was staying with her after her
-// husband moved out. Run together with the recording (the `?demo=conflicts` link adds the letter first), living
-// arrangements becomes the one three-way conflict on the form: the form, the letter and the recording all disagree.
+//  • How I like to live my life — one block of text that disagrees on two separate points (she now gets up at 7, not
+//    10; chair exercises instead of a walk). The draft blends the two, so the review lists each point as its own
+//    Previous / New row (`points`) rather than comparing two whole paragraphs.
+// Her social worker's review letter (file vb-9, 20 Nov) has one thing: that she gets up at about 8, when Paul leaves
+// for work. Run together with the recording (the `?demo=conflicts` link adds the letter first), her routine becomes
+// the one field where several sources AND several points disagree: wake time is 10am (form) → 8am (letter) → 7am
+// (recording), linked into one row with the letter's 8am as "Also said"; the walk is a plain row (only the recording
+// changed it). Each two-way merge records its own pairs — against the draft as it stood — just as the product does.
 // `contradicts` stands in for the model's judgement; `value` is the answer the model would write, in her voice.
 interface WiitmFieldUpdate {
   value: string;
@@ -127,6 +132,11 @@ interface WiitmFieldUpdate {
   highlight: string;
   /** Files: where in the file. */
   location?: string;
+  /**
+   * Several separate disagreements within one block of text — each the earlier wording (in the draft as it stood when
+   * this source was merged) and this source's.
+   */
+  points?: { previous: string; new: string }[];
 }
 
 /** Keyed by customer, then source (`recording:<id>` / `file:<id>`), then field id. */
@@ -138,6 +148,17 @@ const WIITM_UPDATES: Record<string, Record<string, Record<string, WiitmFieldUpda
         contradicts: true,
         line: 1,
         highlight: "It's just me now. My husband went into Greenacres Nursing Home in November, and Paul's got his own flat over in Wilnecote.",
+      },
+      life_routines: {
+        value: "I wake up at about 7:00 a.m., before the carers come at half past, and then I have some breakfast and do my chair exercises. Then I have a little lunch, watch some telly, have some dinner, and go to sleep.",
+        contradicts: true,
+        line: 7,
+        highlight: "I'm up at seven now — the carers come at half past. And I don't go out walking since the fall, I do my chair exercises after breakfast instead.",
+        // Merged after the letter, so its "previous" wake time is the letter's 8am, not the form's 10am.
+        points: [
+          { previous: 'I wake up at about 8:00 a.m.', new: 'I wake up at about 7:00 a.m.' },
+          { previous: 'After breakfast I go for a walk', new: 'After breakfast I do my chair exercises' },
+        ],
       },
       social_activities: {
         value: "I've started going to the lunch club at the church hall on Thursdays. My son Paul drops me off.",
@@ -152,11 +173,12 @@ const WIITM_UPDATES: Record<string, Record<string, Record<string, WiitmFieldUpda
       },
     },
     'file:vb-9': {
-      living_arrangements: {
-        value: "I live with my son Paul, who has been staying with me since my husband moved into Greenacres Nursing Home in November.",
+      life_routines: {
+        value: "I wake up at about 8:00 a.m., when my son Paul leaves for work, and then I have some breakfast and then I go for a walk, and then I have a little lunch, and then I watch some telly, then I have some dinner, and then I go to sleep.",
         contradicts: true,
-        location: 'Page 1 — Home circumstances',
-        highlight: "Mr Bramwell moved into Greenacres Nursing Home on 3 November. Her son Paul has been staying with her since, while she settles.",
+        location: 'Page 1 — Daily routine',
+        highlight: "She is usually up at around 8am, when Paul leaves for work.",
+        points: [{ previous: 'I wake up at about 10:00 a.m.', new: 'I wake up at about 8:00 a.m.' }],
       },
     },
   },
@@ -206,6 +228,9 @@ export function applyWiitmUpdate(fields: FormField[], customerId: string, source
       return { source: r.ref, date: r.date, location, text: u.highlight };
     });
     const merged = mergeCandidates(candidates, 'text', { value: f.value });
+    // Separate disagreements within the block: every source's pairs, in merge order, each tagged with that source.
+    const points = mine.flatMap(r => (r.updates![f.id].points ?? []).map(pt => ({ ...pt, source: r.ref, date: r.date })));
+    if (merged.conflict && points.length) merged.conflict = { ...merged.conflict, points };
     // Check transcript follows the last recording that said something about this field.
     const lastRecording = [...mine].reverse().find(r => r.src.type === 'recording');
     const recordingUpdate = lastRecording?.updates![f.id];

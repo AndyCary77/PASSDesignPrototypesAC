@@ -46,6 +46,53 @@ export interface FieldConflict {
   statements: ConflictStatement[];
   /** The answer Assessment Hero put in the field, so the review can tell whether the reviewer has since edited it. */
   suggested: string;
+  /**
+   * Free text only: when one block of text disagrees on several separate points ("lives with a dog" vs "a cat", and
+   * "walks on Saturdays" vs "Fridays"), each point as its own pair — the earlier wording and the new. The drafted
+   * answer may blend the two, so the review shows these rows rather than the two whole answers. In the product these
+   * are the pairs the model returns; here they're authored.
+   */
+  points?: ConflictPoint[];
+}
+
+/** One disagreement within a block of text: the wording in the draft as it stood, and the wording a source brought. */
+export interface ConflictPoint extends SourceMeta {
+  previous: string;
+  new: string;
+  /** The source that brought `new`. */
+  source?: SourceRef;
+}
+
+/** A row in the review: one point, followed across every source in the run that changed it. */
+export interface ConflictRow {
+  /** The wording before this update (what the form held, as far as the run can tell). */
+  previous: string;
+  /** The wording now drafted in, and the source it came from. */
+  latest: ConflictPoint;
+  /** Wordings from sources merged in between, replaced by a later one — oldest first. */
+  also: ConflictPoint[];
+}
+
+/**
+ * Turns a run's pairs into rows. Each source is merged against the draft as it stood, so when a later source
+ * disagrees with wording an earlier source brought in, its pair's `previous` is that earlier wording: those link into
+ * one row (10am → 8am → 7am), with the in-between wording kept as "Also said". A pair that links to nothing starts its
+ * own row. Linking is plain text matching on the model's phrases — if it rewords between merges, the pairs simply stay
+ * as separate rows, each with its source.
+ */
+export function chainPoints(points: ConflictPoint[]): ConflictRow[] {
+  const norm = (t: string) => t.trim().replace(/\s+/g, ' ').replace(/[.]$/, '').toLowerCase();
+  const rows: ConflictRow[] = [];
+  for (const p of points) {
+    const row = rows.find(r => norm(r.latest.new) === norm(p.previous));
+    if (row) {
+      row.also.push(row.latest);
+      row.latest = p;
+    } else {
+      rows.push({ previous: p.previous, latest: p, also: [] });
+    }
+  }
+  return rows;
 }
 
 /** One source's answer for a field, before merging. */

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AlertTriangle, File as FileIcon, FileX, Info, Mic, Search } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip';
@@ -6,7 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover';
 import { FILE_UNAVAILABLE, useDeletedFileIds } from '../../../data/fileStore';
 import {
   formatSourceDate, isDateKnown,
-  type ConflictStatement, type FieldConflict, type SourceExtract, type SourceRef,
+  chainPoints, type ConflictPoint, type ConflictStatement, type FieldConflict, type SourceExtract, type SourceRef,
 } from './sourceMerge';
 
 // The review-side pieces for drafts built from files, and from more than one source (AIOP-24513, AIOP-25366):
@@ -109,10 +109,12 @@ export function ConflictTag() {
  *  • New — the answer drafted into the field (the last source added, or a legal document's);
  *  • Previous — what the field held before this update (or, if it held nothing, the first source's answer);
  *  • Also said — any other source in the same run whose answer was replaced on the way (several sources in one run).
+ * When one block of text disagrees on several separate points (`conflict.points`), it's one Previous / New row per
+ * point instead, headings once at the top.
  * Previous on the left; New on the right with any "Also said" answers stacked under it (incoming sources share the
  * right-hand column and its darker border), two at most before "Show N more". A source's
  * side shows its own words (its Check source passage), not the drafted rewrite in the field above. Where each came
- * from is on hover of the ⓘ; with more than two answers the dates show too, since the newest *added* isn't always
+ * from is on hover of the ⓘ inside each box, on the right; with more than two answers the dates show beside it, since the newest *added* isn't always
  * the most recent. Rose here only — the field keeps the amber of any drafted suggestion.
  */
 export function ConflictPanel({ id, customerId, fieldLabel, conflict, extracts, reviewed }: {
@@ -145,33 +147,85 @@ export function ConflictPanel({ id, customerId, fieldLabel, conflict, extracts, 
   const sourceName = (s: ConflictStatement) =>
     !s.source ? 'Already in the document before this update' : s.source.type === 'file' && deleted.has(s.source.id) ? FILE_UNAVAILABLE : s.source.label;
 
-  // A plain render function (not a component), so the tooltips aren't remounted on every render.
-  const answer = (s: ConflictStatement, label: string, key: string, incoming = false, className = '') => (
-    <li key={key} className={`min-w-0 flex flex-col gap-1 ${className}`}>
-      <span className="flex flex-wrap items-center gap-x-1.5 text-sm font-semibold text-gray-800">
-        {label}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label={`${label} answer from: ${sourceName(s)}`}
-              className="inline-flex items-center justify-center w-5 h-5 rounded text-gray-500 hover:text-gray-800 cursor-default outline-none focus-visible:ring-2 focus-visible:ring-[rgb(154,38,214)]/50"
-            >
-              <Info className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="top" className="max-w-sm bg-white text-gray-900 border border-gray-200 shadow-lg" arrowClassName="bg-white fill-white">
-            <span className="font-semibold">{sourceName(s)}</span>
-            {s.source && <> · <DateLabel date={s.date} uncertain={s.dateUncertain} /></>}
-            {s.legal && <> · legal document</>}
-          </TooltipContent>
-        </Tooltip>
-        {showDates && s.source && <span className="font-normal text-gray-600"><DateLabel date={s.date} uncertain={s.dateUncertain} /></span>}
-        {s.legal && <span className="rounded-full bg-white border border-gray-300 px-2 font-semibold text-gray-700">Legal</span>}
+  // Plain render functions (not components), so the tooltips aren't remounted on every render.
+  // ⓘ with where an answer came from on hover (and focus) — inside each box, on the right, with the date beside it
+  // when there's more than one source to tell apart.
+  const sourceInfo = (s: ConflictStatement, label: string) => (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={`${label} answer from: ${sourceName(s)}`}
+          className="inline-flex items-center justify-center w-5 h-5 rounded text-gray-500 hover:text-gray-800 cursor-default outline-none focus-visible:ring-2 focus-visible:ring-[rgb(154,38,214)]/50"
+        >
+          <Info className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="max-w-sm bg-white text-gray-900 border border-gray-200 shadow-lg" arrowClassName="bg-white fill-white">
+        <span className="font-semibold">{sourceName(s)}</span>
+        {s.source && <> · <DateLabel date={s.date} uncertain={s.dateUncertain} /></>}
+        {s.legal && <> · legal document</>}
+      </TooltipContent>
+    </Tooltip>
+  );
+  const label = (text: string, s?: ConflictStatement) => (
+    <span className="flex items-center gap-x-1.5 text-sm font-semibold text-gray-800">
+      {text}
+      {s?.legal && <span className="rounded-full bg-white border border-gray-300 px-2 font-semibold text-gray-700">Legal</span>}
+    </span>
+  );
+  /** One answer: its words, and — on the right, inside the box — its date (when shown) and ⓘ. */
+  const box = (s: ConflictStatement, text: string, role: string, opts: { incoming?: boolean; quote?: boolean; date?: boolean; stretch?: boolean } = {}) => (
+    <div className={`${opts.stretch ? 'flex-1' : ''} flex items-start gap-2 rounded-md border bg-white pl-3 pr-1.5 py-2 ${opts.incoming ? 'border-rose-300 text-gray-900' : 'border-rose-200 text-gray-700'}`}>
+      <span className="flex-1 min-w-0 text-body break-words">{opts.quote ? <q>{text}</q> : text}</span>
+      <span className="flex items-center gap-1 flex-shrink-0 text-sm text-gray-600">
+        {opts.date && s.source && <DateLabel date={s.date} uncertain={s.dateUncertain} />}
+        {sourceInfo(s, role)}
       </span>
-      <q className={`flex-1 rounded-md border bg-white px-3 py-2 text-body break-words ${incoming ? 'border-rose-300 text-gray-900' : 'border-rose-200 text-gray-700'}`}>{words(s)}</q>
+    </div>
+  );
+  const answer = (s: ConflictStatement, role: string, key: string, incoming = false, className = '') => (
+    <li key={key} className={`min-w-0 flex flex-col gap-1 ${className}`}>
+      {label(role, s)}
+      {box(s, words(s), role, { incoming, quote: true, date: showDates, stretch: true })}
     </li>
   );
+
+  // Several separate disagreements within one block of text: one Previous / New row per point, headings once. The
+  // phrases are the model's, not the source's exact words, so no quotation marks — Check transcript has those. When
+  // several sources changed points, each New shows its date, and wording a later source replaced sits under it as
+  // "Also said" (chainPoints).
+  if (conflict.points?.length) {
+    const rows = chainPoints(conflict.points);
+    const perRow = new Set(conflict.points.map(p => (p.source ? `${p.source.type}:${p.source.id}` : ''))).size > 1;
+    const asStatement = (p: ConflictPoint): ConflictStatement => ({ source: p.source, date: p.date, dateUncertain: p.dateUncertain, text: p.new });
+    return (
+      <div id={id} role="group" aria-label={`Conflict in ${fieldLabel}: ${rows.length} points`} className="mt-2 rounded-lg border border-rose-300 bg-rose-50 p-2.5">
+        <div className="grid gap-x-2.5 gap-y-2.5 sm:grid-cols-2">
+          <div className="hidden sm:block">{label('Previous')}</div>
+          <div className="hidden sm:block">{label('New')}</div>
+          {rows.map((r, i) => (
+            <Fragment key={i}>
+              <div className="min-w-0 flex flex-col gap-1">
+                <span className="sm:hidden">{label('Previous')}</span>
+                {box({ ...previous, text: r.previous }, r.previous, 'Previous')}
+              </div>
+              <div className="min-w-0 flex flex-col gap-1">
+                <span className="sm:hidden">{label('New')}</span>
+                {box(asStatement(r.latest), r.latest.new, 'New', { incoming: true, date: perRow })}
+                {r.also.map((a, j) => (
+                  <Fragment key={j}>
+                    <span className="mt-1">{label('Also said')}</span>
+                    {box(asStatement(a), a.new, 'Also said', { incoming: true, date: true })}
+                  </Fragment>
+                ))}
+              </div>
+            </Fragment>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div id={id} role="group" aria-label={`Conflict in ${fieldLabel}`} className="mt-2 rounded-lg border border-rose-300 bg-rose-50 p-2.5">

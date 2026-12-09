@@ -49,9 +49,9 @@ export const NUTRITION_DEMOS: Record<string, Demo> = {
 
 export const WIITM_DEMOS: Record<string, Demo> = {
   // Her completed form updated from her social worker's letter and then her 3-Month Review recording, in one run
-  // (AIOP-26206): living arrangements is a three-way conflict (form, letter and recording all disagree), pets a
-  // two-way one, and social activities only adds (merged, nothing flagged). Picking just the recording from the
-  // page's "Add a recording" gives the same without the letter.
+  // (AIOP-26206): her routine disagrees on two points across three versions (form, letter, recording — wake time
+  // chained into one row with "Also said"), living arrangements and pets are two-way, and social activities only adds
+  // (merged, nothing flagged). Picking just the recording from "Add a recording" gives the same without the letter.
   conflicts: { sources: ['file:vb-9', 'recording:wiitm-review3'] },
 };
 

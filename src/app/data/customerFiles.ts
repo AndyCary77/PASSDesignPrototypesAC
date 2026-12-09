@@ -129,8 +129,8 @@ export const CUSTOMER_FILES: Record<string, CustomerFile[]> = {
       sizeBytes: 24.2 * KB, uploaded: '2026-11-02T10:14', modified: '2026-11-05T09:48', uploadedBy: 'Admin', folder: 'Referral',
     },
     {
-      // Disagrees with both her completed What Is Important To Me and her later 3-Month Review on who she lives with —
-      // the three-way conflict in the AIOP-26206 demo (WIITM_UPDATES).
+      // Disagrees with both her completed What Is Important To Me and her later 3-Month Review on when she gets up —
+      // the several-sources, several-points conflict in the AIOP-26206 demo (WIITM_UPDATES).
       id: 'vb-9', name: 'Social Worker Review Letter - Staffordshire County Council', extension: 'pdf',
       sizeBytes: 186 * KB, uploaded: '2026-11-24T10:05', modified: '2026-11-24T10:05', uploadedBy: 'Admin', folder: 'Referral', documentDate: '2026-11-20',
     },
