@@ -69,6 +69,7 @@ export default defineConfig({
         mobileEmployees: path.resolve(__dirname, 'src/app/components/mobile/employees/index.html'),
         mobileEmployeeDocuments: path.resolve(__dirname, 'src/app/components/mobile/employee-documents/index.html'),
         mobileMessaging: path.resolve(__dirname, 'src/app/components/mobile/messaging/index.html'),
+        mobileMfaSetup: path.resolve(__dirname, 'src/app/components/mobile/mfa-setup/index.html'),
         mobileMileagePay: path.resolve(__dirname, 'src/app/components/mobile/mileage-pay/index.html'),
         mobileNotifications: path.resolve(__dirname, 'src/app/components/mobile/notifications/index.html'),
       },

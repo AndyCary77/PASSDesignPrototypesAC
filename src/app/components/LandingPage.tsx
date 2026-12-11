@@ -301,6 +301,22 @@ const MOBILE: Section[] = [
     ],
   },
   {
+    title: 'MFA',
+    items: [
+      {
+        label: 'Set up MFA in the app',
+        to: `${M}/mfa-setup/`,
+        note: 'Iris Ainsworth · email and authenticator app · for the MFA rollout videos',
+        isNew: true,
+        variants: [
+          { label: 'Start at Verify your identity', to: `${M}/mfa-setup/?start=verify` },
+          { label: 'Stuck at login: video guide', to: `${M}/mfa-setup/?flow=return` },
+          { label: 'Recording view', to: `${M}/mfa-setup/?record=1` },
+        ],
+      },
+    ],
+  },
+  {
     // A design reference/handoff doc in public/app-icon/, not a running screen.
     title: 'App icon',
     items: [{ label: 'Android icon preview', to: '/app-icon/android-icon-preview.html' }],
