@@ -78,7 +78,23 @@ const ImageIcon = () => (
 // already knows (iOS's in-call bar, a music mini-player, Meet's "return to
 // call"). Red while recording; amber with a countdown once the time-limit
 // warning starts, so a reader deep in the form still sees the stop coming.
-export function RecordingBar({ seconds, remaining, fmt, onReturn }) {
+export function RecordingBar({ seconds, remaining, state = 'recording', fmt, onReturn }) {
+  // Paused (from "Before You Finish") or stopped at the time limit: no audio
+  // is being captured, so the bar drops the red and the pulsing dot — a calm
+  // dark grey with a pause mark — but keeps the same shape and Return, so
+  // it's still obviously "your recording, tap to go back".
+  if (state !== 'recording') {
+    const word = state === 'stopped' ? 'Stopped' : 'Paused'
+    return (
+      <button type="button" className="cb-recbar cb-recbar--paused" onClick={onReturn} aria-label={`Recording ${word.toLowerCase()} at ${fmt(seconds)}. Return to Before You Finish`}>
+        <PauseMark />
+        <span className="cb-recbar-text" aria-hidden="true">
+          {word} <span className="cb-recbar-time">{fmt(seconds)}</span>
+        </span>
+        <span className="cb-recbar-return" aria-hidden="true">Return <ReturnIcon /></span>
+      </button>
+    )
+  }
   const warning = remaining != null
   return (
     <button
@@ -99,6 +115,13 @@ export function RecordingBar({ seconds, remaining, fmt, onReturn }) {
     </button>
   )
 }
+
+const PauseMark = () => (
+  <svg className="cb-recbar-pause" width="12" height="14" viewBox="0 0 12 14" aria-hidden="true">
+    <rect x="0" y="0" width="4" height="14" rx="1" fill="currentColor" />
+    <rect x="8" y="0" width="4" height="14" rx="1" fill="currentColor" />
+  </svg>
+)
 
 // ─── Fields — the live web view's own renderer, read-only ─────
 
@@ -271,49 +294,88 @@ function DocumentForm({ doc, first, scrollRef }) {
   )
 }
 
-export default function FormView({ docs, customer, recording, fmt, onClose }) {
+// `docs` are the forms this recording is for. `otherDocs` are the rest of
+// the person's documents: reference only, never filled in by this
+// recording, and kept behind "Show … other documents" in the sheet so the
+// recording's own forms stay the focus. `activeId` is owned by App.jsx so
+// "Before You Finish" can open the view on a particular form.
+export default function FormView({ docs, otherDocs = [], activeId, onActiveChange, customer, recording, fmt, onClose }) {
   const first = customer?.name.split(' ')[0] || 'the customer'
-  const [docIdx, setDocIdx] = useState(0)
   const [picking, setPicking] = useState(false)
+  const [showOthers, setShowOthers] = useState(false)
+  // Other documents that have been opened stay mounted, so each keeps its
+  // own section, like the recording's forms do.
+  const [visited, setVisited] = useState([])
   const scrollRef = useRef(null)
-  const chooseDoc = (i) => {
-    setDocIdx(i)
+  if (!docs.length) return null
+  const doc = docs.find(d => d.id === activeId) || otherDocs.find(d => d.id === activeId) || docs[0]
+  const docIdx = docs.indexOf(doc)
+  const isOther = docIdx === -1
+  const switchable = docs.length > 1 || otherDocs.length > 0
+  const subtitle = isOther
+    ? 'Not in this recording'
+    : docs.length > 1 ? `Form ${docIdx + 1} of ${docs.length}` : 'In this recording'
+  const mounted = [...docs, ...otherDocs.filter(d => d.id === doc.id || visited.includes(d.id))]
+
+  const openSheet = () => {
+    if (isOther) setShowOthers(true)
+    setPicking(true)
+  }
+  const chooseDoc = (d) => {
+    if (!docs.includes(d)) setVisited(v => (v.includes(d.id) ? v : [...v, d.id]))
+    onActiveChange(d.id)
     setPicking(false)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
   }
-  if (!docs.length) return null
-  const doc = docs[docIdx] || docs[0]
+  const docRow = (d) => {
+    const selected = d.id === doc.id
+    return (
+      <li key={d.id}>
+        <button
+          type="button"
+          className={`pf-docsheet-row${selected ? ' selected' : ''}`}
+          aria-current={selected ? 'true' : undefined}
+          onClick={() => chooseDoc(d)}
+        >
+          <span className="pf-docsheet-name">{d.name}</span>
+          {selected && <span className="pf-docsheet-tick"><TickIcon /></span>}
+        </button>
+      </li>
+    )
+  }
+
   return (
     <div className="cb-screen pf-screen">
-      {recording
+      {recording?.state === 'recording'
         ? <StatusBar recording recordingTime={fmt(recording.seconds)} />
         : <StatusBar />}
       {/* The live app's native header: circular close button, then the
           document's full title, truncated.
-          With several forms, the title itself is the form switcher (lead PO's
-          ask: move "Change form" up into the purple bar). A separate "Change
-          form" button beside the title would squeeze out the title, which is
-          what tells you which form you're on. So instead: the title gets a
-          chevron and a "Form n of N" line under it, and tapping it opens the
-          same sheet — the title-menu pattern (iOS title menus, Android
-          dropdown titles). With one form it stays a plain title. */}
+          When there's anything to switch to, the title itself is the
+          switcher (lead PO's ask: move "Change form" up into the purple bar).
+          A separate "Change form" button beside the title would squeeze out
+          the title, which is what tells you which form you're on. So
+          instead: the title gets a chevron and a line under it — "Form n of
+          N", "In this recording" or "Not in this recording" — and tapping it
+          opens the sheet. That's the title-menu pattern (iOS title menus,
+          Android dropdown titles). */}
       <div className="pf-header">
         <button type="button" className="pf-close" onClick={onClose} aria-label={recording ? 'Close form and return to recording' : 'Close form'}>
           <CloseIcon />
         </button>
-        {docs.length > 1 ? (
+        {switchable ? (
           <button
             type="button"
             className="pf-title-btn"
             aria-haspopup="dialog"
-            aria-label={`${doc.name}, form ${docIdx + 1} of ${docs.length}. Change form`}
-            onClick={() => setPicking(true)}
+            aria-label={`${doc.name}, ${subtitle.toLowerCase()}. Change form`}
+            onClick={openSheet}
           >
             <span className="pf-title-row">
               <span className="pf-title">{doc.name}</span>
               <ChevronDown size={20} />
             </span>
-            <span className="pf-title-sub">Form {docIdx + 1} of {docs.length}</span>
+            <span className="pf-title-sub">{subtitle}</span>
           </button>
         ) : (
           <span className="pf-title">{doc.name}</span>
@@ -321,48 +383,61 @@ export default function FormView({ docs, customer, recording, fmt, onClose }) {
       </div>
 
       {recording && (
-        <RecordingBar seconds={recording.seconds} remaining={recording.remaining} fmt={fmt} onReturn={onClose} />
+        <RecordingBar seconds={recording.seconds} remaining={recording.remaining} state={recording.state} fmt={fmt} onReturn={onClose} />
       )}
       {/* One line: an eye icon (the familiar "viewing, not editing" glyph,
           as in Google Docs' Viewing mode — a lock would read as a
-          permissions problem) plus a bold lead word to scan, then the why. */}
+          permissions problem) plus a bold lead word to scan, then the why.
+          A document outside the recording says Assessment Hero won't touch
+          it, so nobody waits for it to be filled in. */}
       <div className="pf-viewonly">
         <EyeIcon />
         <span className="pf-viewonly-text">
-          <strong>{recording ? 'View only' : 'Preview only'}</strong> · Assessment Hero fills this in
+          <strong>{recording ? 'View only' : 'Preview only'}</strong>
+          {isOther ? ' · Assessment Hero won’t change this one' : ' · Assessment Hero fills this in'}
         </span>
       </div>
 
-      {/* Which form: a recording can link up to 12 documents
-          (customer-documents' MAX_ASSESSMENT_HERO_DOCUMENTS), more than a chip
-          row can show, so the header title opens a bottom sheet listing
-          every form in full. The same control works for 2 forms or 12. */}
       <div className="pf-scroll" ref={scrollRef}>
-        {/* Every document stays mounted so each keeps its own section. */}
-        {docs.map((d, i) => (
-          <div key={d.id} hidden={i !== docIdx}>
+        {/* Every opened document stays mounted so each keeps its own section. */}
+        {mounted.map(d => (
+          <div key={d.id} hidden={d.id !== doc.id}>
             <DocumentForm doc={d} first={first} scrollRef={scrollRef} />
           </div>
         ))}
       </div>
 
+      {/* A recording can link up to 12 documents (customer-documents'
+          MAX_ASSESSMENT_HERO_DOCUMENTS), more than a chip row can show, so
+          the title opens a sheet listing every form in full. The
+          recording's own forms come first; the person's other documents sit
+          behind one collapsed row, for the occasional "what did last
+          month's assessment say?". */}
       {picking && (
         <BottomSheet title="Choose a form" variant="auto" onClose={() => setPicking(false)}>
-          <ul className="pf-docsheet">
-            {docs.map((d, i) => (
-              <li key={d.id}>
+          <div className="pf-docsheet-wrap">
+            {otherDocs.length > 0 && <p className="pf-docsheet-heading">In this recording</p>}
+            <ul className="pf-docsheet">{docs.map(docRow)}</ul>
+            {otherDocs.length > 0 && (
+              <>
                 <button
                   type="button"
-                  className={`pf-docsheet-row${i === docIdx ? ' selected' : ''}`}
-                  aria-current={i === docIdx ? 'true' : undefined}
-                  onClick={() => chooseDoc(i)}
+                  className="pf-docsheet-more"
+                  aria-expanded={showOthers}
+                  onClick={() => setShowOthers(v => !v)}
                 >
-                  <span className="pf-docsheet-name">{d.name}</span>
-                  {i === docIdx && <span className="pf-docsheet-tick"><TickIcon /></span>}
+                  <span>{showOthers ? `Hide ${first}’s other documents` : `Show ${first}’s other documents (${otherDocs.length})`}</span>
+                  {showOthers ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
                 </button>
-              </li>
-            ))}
-          </ul>
+                {showOthers && (
+                  <>
+                    <p className="pf-docsheet-heading">Other documents · view only</p>
+                    <ul className="pf-docsheet">{otherDocs.map(docRow)}</ul>
+                  </>
+                )}
+              </>
+            )}
+          </div>
         </BottomSheet>
       )}
 

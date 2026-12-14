@@ -8,6 +8,7 @@ import { usePlatform } from '../../assets/platform'
 import { addRecording } from '../../assets/recordings'
 import { handleSystemBack, useBackHandler } from '../../assets/backStack'
 import FormView from './FormView'
+import { ASSESSMENTS, OTHER_DOCUMENTS } from '../../customer-documents/src/customerDocumentsData'
 // Same photo as the web app's Arthur Barrington (src/app/data/customers.ts'
 // `photo: arthurPhoto`) and mobile/customer-documents' own Arthur — all
 // three prototypes show the same person.
@@ -476,6 +477,13 @@ function LowStorageBanner() {
 // only gates what ReviewScreen renders, so flipping it back to true is the
 // entire job of restoring it. See memory: carebridge-completion-checklist.
 const SHOW_COMPLETION_CHECKLIST = false
+
+// Exploratory: the form view's sheet can also list the person's other
+// documents (behind a collapsed "Show … other documents" row), so a
+// reviewer can check e.g. last month's assessment mid-conversation. Not yet
+// agreed with the app team (needs every document type viewable read-only,
+// and offline). Set to false to show only the recording's own forms.
+const SHOW_OTHER_DOCUMENTS = true
 
 // ─── Screen 1: choose customer ───────────────────────────────
 
@@ -952,7 +960,7 @@ function BackgroundedScreen({ customer, seconds, remaining, onReturn }) {
 
 // ─── Screen 5: end-of-visit coverage check ───────────────────
 
-function ReviewScreen({ customer, template, seconds, states, title, setTitle, limitReached, maxSeconds, onResume, onFinish, onDelete }) {
+function ReviewScreen({ customer, template, docs = [], seconds, states, title, setTitle, limitReached, maxSeconds, onResume, onFinish, onDelete, onViewForm }) {
   const groups = groupStates(states)
   const totalFields = sumFields(states, 'fields')
   const capturedFields = sumFields(states, 'captured')
@@ -991,6 +999,27 @@ function ReviewScreen({ customer, template, seconds, states, title, setTitle, li
             )}
           </div>
         </div>
+
+        {/* The forms this recording is for, each opening the read-only view
+            (with a "Paused" bar to come back). Here in the body, not as a
+            fourth footer button: checking what was covered is what this
+            screen is for, and the footer stays Resume / Finish / Delete. */}
+        {docs.length > 0 && (
+          <div className="cb-forms-card">
+            <div className="cb-forms-card-label">{docs.length > 1 ? `Forms in this recording (${docs.length})` : 'Form in this recording'}</div>
+            <ul>
+              {docs.map(d => (
+                <li key={d.id}>
+                  <button type="button" className="cb-forms-row" onClick={() => onViewForm(d.id)} aria-label={`View ${d.name}`}>
+                    <span className="cb-forms-row-icon"><FormIcon size={20} /></span>
+                    <span className="cb-forms-row-name">{d.name}</span>
+                    <span className="cb-forms-row-chev"><ChevronRightIcon /></span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* Optional — worth naming now the conversation's actually happened
             (guessing beforehand, on Consent, would just be a worse version
@@ -1103,7 +1132,15 @@ export default function App() {
   // `formOpen` only drives the slide.
   const [formOpen, setFormOpen] = useState(false)
   const [formMounted, setFormMounted] = useState(false)
-  const openForm = () => { setFormMounted(true); setFormOpen(true) }
+  // Which document the view shows. Kept here so "Before You Finish" can open
+  // it on a particular form; null means the recording's first form.
+  const [formDocId, setFormDocId] = useState(null)
+  // Called as a click handler too, so only a string counts as a document id.
+  const openForm = (id) => {
+    if (typeof id === 'string') setFormDocId(id)
+    setFormMounted(true)
+    setFormOpen(true)
+  }
   const closeForm = () => setFormOpen(false)
   const [entering] = useState(() =>
     new URLSearchParams(window.location.search).get('transition') === '1'
@@ -1137,6 +1174,18 @@ export default function App() {
   // CareBridge fills every selected document automatically as the
   // conversation flows.
   const allTemplates = [template, ...extraTemplates].filter(Boolean)
+  // The person's other documents, for reference from the form view's sheet
+  // (never filled in by this recording). Arthur is the only customer with a
+  // Documents list in these prototypes, so it's taken from there, named as
+  // that list names them.
+  const otherDocs = SHOW_OTHER_DOCUMENTS && customer?.id === 'arthur'
+    ? [
+        ...ASSESSMENTS.map(a => ({ tid: a.carebridgeTemplateId, name: a.name })),
+        ...OTHER_DOCUMENTS.map(d => ({ tid: d.carebridgeTemplateId, name: d.title })),
+      ]
+        .map(x => { const t = templateById(x.tid); return t ? { ...t, name: x.name } : null })
+        .filter(t => t && !allTemplates.some(a => a.id === t.id))
+    : []
   const recStates = sectionStates(allTemplates, Math.min(1, seconds / RECORD_RAMP))
   const finalStates = sectionStates(allTemplates, 1)
   const idx = STEPS.indexOf(step)
@@ -1191,7 +1240,7 @@ export default function App() {
 
   // A different document set means a different form: drop the kept-alive
   // view so it doesn't reopen on the previous document's scroll position.
-  const resetForm = () => { setFormOpen(false); setFormMounted(false) }
+  const resetForm = () => { setFormOpen(false); setFormMounted(false); setFormDocId(null) }
   const pickCustomer = (c) => { resetForm(); setCustomer(c); setTemplate(null); setExtraTemplates([]); setConsent(false); setSeconds(0); setLimitReached(false); setTitle(''); setStep('template') }
   const pickTemplate = (t) => { resetForm(); setTemplate(t); setExtraTemplates([]); setConsent(false); setSeconds(0); setLimitReached(false); setTitle(''); setStep('consent') }
   // No blocking "uploading" modal — the app can't rely on a user staying put
@@ -1273,16 +1322,23 @@ export default function App() {
               <RecordScreen customer={customer} template={template} docsLabel={docsLabel} docCount={allTemplates.length} onViewForm={openForm} seconds={seconds} states={recStates} limits={limits} onEnd={() => { setLocked(false); setStep('review') }} onLock={() => setLocked(true)} />
             </div>
             <div className="cb-track-item" style={{ width: `${100 / STEPS.length}%` }}>
-              <ReviewScreen customer={customer} template={template} seconds={seconds} states={finalStates} title={title} setTitle={setTitle} limitReached={limitReached} maxSeconds={limits.maxSeconds} onResume={() => setStep('record')} onFinish={finish} onDelete={() => setConfirmingDelete(true)} />
+              <ReviewScreen customer={customer} template={template} docs={allTemplates} onViewForm={openForm} seconds={seconds} states={finalStates} title={title} setTitle={setTitle} limitReached={limitReached} maxSeconds={limits.maxSeconds} onResume={() => setStep('record')} onFinish={finish} onDelete={() => setConfirmingDelete(true)} />
             </div>
           </div>
 
-          {formMounted && (step === 'consent' || step === 'record') && (
+          {formMounted && (step === 'consent' || step === 'record' || step === 'review') && (
             <div className={`cb-modal-slide${formOpen ? ' cb-modal-active' : ''}`} aria-hidden={!formOpen} inert={!formOpen ? '' : undefined}>
               <FormView
                 docs={allTemplates}
+                otherDocs={otherDocs}
+                activeId={formDocId ?? allTemplates[0]?.id}
+                onActiveChange={setFormDocId}
                 customer={customer}
-                recording={step === 'record' ? { seconds, remaining: warnRemaining } : null}
+                recording={
+                  step === 'record' ? { seconds, remaining: warnRemaining, state: 'recording' }
+                  : step === 'review' ? { seconds, state: limitReached ? 'stopped' : 'paused' }
+                  : null
+                }
                 fmt={fmt}
                 onClose={closeForm}
               />
