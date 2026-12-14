@@ -289,12 +289,35 @@ export default function FormView({ docs, customer, recording, fmt, onClose }) {
         ? <StatusBar recording recordingTime={fmt(recording.seconds)} />
         : <StatusBar />}
       {/* The live app's native header: circular close button, then the
-          document's full title, truncated. */}
+          document's full title, truncated.
+          With several forms, the title itself is the form switcher (lead PO's
+          ask: move "Change form" up into the purple bar). A separate "Change
+          form" button beside the title would squeeze out the title, which is
+          what tells you which form you're on. So instead: the title gets a
+          chevron and a "Form n of N" line under it, and tapping it opens the
+          same sheet — the title-menu pattern (iOS title menus, Android
+          dropdown titles). With one form it stays a plain title. */}
       <div className="pf-header">
         <button type="button" className="pf-close" onClick={onClose} aria-label={recording ? 'Close form and return to recording' : 'Close form'}>
           <CloseIcon />
         </button>
-        <span className="pf-title">{doc.name}</span>
+        {docs.length > 1 ? (
+          <button
+            type="button"
+            className="pf-title-btn"
+            aria-haspopup="dialog"
+            aria-label={`${doc.name}, form ${docIdx + 1} of ${docs.length}. Change form`}
+            onClick={() => setPicking(true)}
+          >
+            <span className="pf-title-row">
+              <span className="pf-title">{doc.name}</span>
+              <ChevronDown size={20} />
+            </span>
+            <span className="pf-title-sub">Form {docIdx + 1} of {docs.length}</span>
+          </button>
+        ) : (
+          <span className="pf-title">{doc.name}</span>
+        )}
       </div>
 
       {recording && (
@@ -310,24 +333,10 @@ export default function FormView({ docs, customer, recording, fmt, onClose }) {
         </span>
       </div>
 
-      {/* Which form — only when the recording covers more than one. A
-          recording can link up to 12 documents (customer-documents'
-          MAX_ASSESSMENT_HERO_DOCUMENTS), far more than a chip row can show,
-          so: one row with an "n of N" count, which
-          opens a bottom sheet listing every form in full. Same control for 2
-          forms as for 12, so there's one thing to learn. Deliberately white,
-          not purple, so it reads as a different level from the purple
-          section dropdown below it: which form, then which section. */}
-      {docs.length > 1 && (
-        <button type="button" className="pf-docpick" aria-haspopup="dialog" onClick={() => setPicking(true)}>
-          {/* The form's name is already the header title, so this row only
-              says where you are in the set — one compact line, not a
-              second copy of the title. */}
-          <span className="pf-docpick-label">Form {docIdx + 1} of {docs.length}</span>
-          <span className="pf-docpick-change">Change form <ChevronDown size={18} /></span>
-        </button>
-      )}
-
+      {/* Which form: a recording can link up to 12 documents
+          (customer-documents' MAX_ASSESSMENT_HERO_DOCUMENTS), more than a chip
+          row can show, so the header title opens a bottom sheet listing
+          every form in full. The same control works for 2 forms or 12. */}
       <div className="pf-scroll" ref={scrollRef}>
         {/* Every document stays mounted so each keeps its own section. */}
         {docs.map((d, i) => (

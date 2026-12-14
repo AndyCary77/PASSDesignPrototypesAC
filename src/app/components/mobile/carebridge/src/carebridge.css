@@ -1199,35 +1199,8 @@
 .cb-recbar--warn .cb-recbar-dot { background: #d59934; }
 
 /* Form selector — only when a recording covers several documents (up to
-   12). One white row, "Form n of N" and "Change form", opening a bottom
-   sheet that lists every form in full (FormView.jsx). */
-.pf-docpick {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  min-height: 48px;
-  padding: 8px 16px;
-  border: none;
-  border-bottom: 1px solid var(--ui-purple-5-languid-lavendar);
-  background: #fff;
-  cursor: pointer;
-  text-align: left;
-  font-family: Barlow, sans-serif;
-}
-.pf-docpick-label { font-size: 16px; font-weight: 600; color: #222; }
-.pf-docpick-change {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--brand-purple-6-purple-4);
-}
-
+   12). The header title becomes a button (.pf-title-btn below) that opens a
+   bottom sheet listing every form in full (FormView.jsx). */
 /* The sheet's list: full names on their own lines, tick on the current one. */
 .pf-docsheet {
   list-style: none;
@@ -1301,6 +1274,44 @@
   font-family: Barlow, sans-serif;
   font-size: 17px;
   font-weight: 600;
+}
+/* Several forms: the title is the switcher. Chevron always visible (the
+   name truncates before it); "Form n of N" underneath in full white at
+   14px — not a faded tint — so it stays readable on the purple. The whole
+   block is the tap target (44pt+ tall), with a light pressed state. */
+.pf-title-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  margin: -4px 0 -4px -6px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: #fff;
+  cursor: pointer;
+  text-align: left;
+  font-family: Barlow, sans-serif;
+}
+.pf-title-btn:active { background: rgba(255, 255, 255, 0.14); }
+.pf-title-btn:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.pf-title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+.pf-title-row svg { flex-shrink: 0; }
+.pf-title-sub {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: #fff;
 }
 
 .pf-viewonly {
