@@ -248,7 +248,7 @@ export function WholeFieldConflict({ id, customerId, fieldLabel, conflict, previ
   );
 
   return (
-    <div id={id} role="group" aria-label={`Conflict in ${fieldLabel}: keep the previous answer or accept the new one`} className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+    <div id={id} role="group" aria-label={`Conflict in ${fieldLabel}: keep the previous answer or accept the new one`} className="flex flex-col gap-4">
       {option('previous', 'Previous', previousShown, diff?.before, previous)}
       {option('new', edited ? 'New (edited)' : 'New', newShown, undefined, statements[newIndex])}
     </div>

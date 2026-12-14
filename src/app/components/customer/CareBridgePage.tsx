@@ -1604,8 +1604,8 @@ function EditableFormField({
   const inputClass = `w-full ${fieldBoxClass(captured, pending)} rounded-lg px-3 py-2 text-body text-gray-900 placeholder:text-gray-500 placeholder:italic focus:outline-none focus:ring-1 focus:ring-[rgb(154,38,214)] focus:border-[rgb(154,38,214)] transition-colors`;
 
   const labelEl = field.type === 'text' || field.type === 'select'
-    ? <label htmlFor={field.id} className="text-body font-medium text-gray-700">{field.label}</label>
-    : <span className="text-body font-medium text-gray-700">{field.label}</span>;
+    ? <label htmlFor={field.id} className="text-body font-semibold text-gray-900">{field.label}</label>
+    : <span className="text-body font-semibold text-gray-900">{field.label}</span>;
 
   // Stamps who/when on top of whatever patch the caller wanted — used for
   // both the explicit "Accept" button and every direct edit (typing,
@@ -1627,7 +1627,7 @@ function EditableFormField({
   const chooseAgain = () => onChange({ reviewed: false, reviewedBy: undefined, reviewedAt: undefined, value: conflict!.suggested });
 
   return (
-    <div className="mb-5 last:mb-0" data-conflict-open={conflictOpen || undefined}>
+    <div className="py-5 border-t border-gray-200 first:border-t-0 first:pt-0 last:pb-0" data-conflict-open={conflictOpen || undefined}>
       <div className="flex items-center justify-between gap-3 mb-1.5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
           {labelEl}
