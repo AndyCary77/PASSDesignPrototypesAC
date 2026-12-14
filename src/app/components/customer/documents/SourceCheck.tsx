@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AlertTriangle, File as FileIcon, FileX, Info, Mic, Search } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip';
@@ -6,15 +6,15 @@ import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover';
 import { FILE_UNAVAILABLE, useDeletedFileIds } from '../../../data/fileStore';
 import {
   formatSourceDate, isDateKnown,
-  chainPoints, type ConflictPoint, type ConflictStatement, type FieldConflict, type SourceExtract, type SourceRef,
+  diffWords, type ConflictStatement, type DiffSegment, type FieldConflict, type SourceExtract, type SourceRef,
 } from './sourceMerge';
+import { Button } from '../../buttons/Button';
 
 // The review-side pieces for drafts built from files, and from more than one source (AIOP-24513, AIOP-25366):
 //  • Check source — the passage a field or section came from, with where in the file, and a way to open it.
-//  • Conflicts (AIOP-26206) — where a source contradicts what a field held, the field takes the new answer and is
-//    marked as a conflict: a "Conflict" tag, and a compact Previous / New comparison underneath while it's
-//    unreviewed (ConflictPanel) — the only rose box; the drafted field stays amber like any suggestion. Nothing is picked for the reviewer: the header row's
-//    actions read "Keep previous" / "Accept new" on a conflict, so habit-clicking "Accept" doesn't apply.
+//  • Conflicts (AIOP-26206) — where a source contradicts what a field held, the field is marked as a conflict: a
+//    "Conflict" tag, and until the reviewer chooses, the whole Previous and New answers side by side in place of the
+//    field, differences highlighted, "Use this" under each (WholeFieldConflict). Choosing is the only way to settle it.
 
 const LINK = 'inline-flex items-center gap-1 text-body font-medium text-[rgb(154,38,214)] hover:underline cursor-pointer';
 
@@ -104,58 +104,75 @@ export function ConflictTag() {
 }
 
 /**
- * Under a field or section with a conflict, while it's unreviewed. However many sources disagree, it's one conflict
- * with each distinct answer shown once:
- *  • New — the answer drafted into the field (the last source added, or a legal document's);
- *  • Previous — what the field held before this update (or, if it held nothing, the first source's answer);
- *  • Also said — any other source in the same run whose answer was replaced on the way (several sources in one run).
- * When one block of text disagrees on several separate points (`conflict.points`), it's one Previous / New row per
- * point instead, headings once at the top.
- * Previous on the left; New on the right with any "Also said" answers stacked under it (incoming sources share the
- * right-hand column and its darker border), two at most before "Show N more". A source's
- * side shows its own words (its Check source passage), not the drafted rewrite in the field above. Where each came
- * from is on hover of the ⓘ inside each box, on the right; with more than two answers the dates show beside it, since the newest *added* isn't always
- * the most recent. Rose here only — the field keeps the amber of any drafted suggestion.
+ * In place of a field or section's answer while it has an unresolved conflict (AIOP-26206), the two whole versions
+ * side by side — Previous (what the field held before this update) and New (what Assessment Hero drafted) — with the
+ * words that differ highlighted, and "Use this" under each. Choosing one is the only way to settle it: there's no
+ * Accept / Discard on a conflicted field, and the field's own control is replaced by this until a choice is made, so
+ * it can't be accepted without looking. Free text: the New box is itself editable, so a reviewer who wants neither
+ * answer as drafted types their own version there and uses that — no extra mode or buttons. Once they start typing,
+ * the highlights go from both boxes and its label becomes "New (edited)". No "Merged" option: on a real contradiction a merge holds both
+ * answers, which is the contradiction itself.
+ *
+ * Only ever two answers: any further source replaced along the way isn't listed (Check source still has every
+ * passage). Where each version came from is on hover of the ⓘ beside its label.
  */
-export function ConflictPanel({ id, customerId, fieldLabel, conflict, extracts, reviewed }: {
+export function WholeFieldConflict({ id, customerId, fieldLabel, conflict, previousText, newText, onUse }: {
   id?: string;
   customerId: string;
   fieldLabel: string;
   conflict: FieldConflict;
-  /** Every Check source passage behind the field — each side shows its own source's words. */
-  extracts?: SourceExtract[];
-  /** Accepted: nothing left to show. */
-  reviewed?: boolean;
+  /** The whole answer the field held before this update. */
+  previousText: string;
+  /** The whole answer Assessment Hero drafted into it. */
+  newText: string;
+  /** Called with the chosen side and the whole answer shown for it. */
+  onUse: (side: 'previous' | 'new', text: string) => void;
 }) {
   const deleted = useDeletedFileIds(customerId);
-  const [showAll, setShowAll] = useState(false);
-  if (reviewed) return null;
   const norm = (t: string) => t.trim().replace(/\s+/g, ' ');
   const statements = conflict.statements;
   const suggested = norm(conflict.suggested);
   let newIndex = statements.findIndex(s => s.source && (conflict.kind === 'text' ? suggested.includes(norm(s.text)) : suggested === norm(s.text)));
   if (newIndex < 0) newIndex = statements.length - 1;
   const rest = statements.filter((_, i) => i !== newIndex);
-  const previous = rest.find(s => !s.source) ?? rest[0];
-  const alsoSaid = rest.filter(s => s !== previous);
-  const showDates = statements.length > 2;
-  const MAX_ALSO = 2;
-  const visibleAlso = showAll ? alsoSaid : alsoSaid.slice(0, MAX_ALSO);
+  // The other choice is normally Previous — the whole answer the field held before this update. If it held nothing,
+  // it's the first source's answer that a later one replaced. And if the update left the field as it was (a source
+  // in between disagreed, and a later one — or a legal document — said the same as the form), the choice is that
+  // in-between source's answer (its ⓘ names the source).
+  const heldSomething = !!previousText.trim() && previousText !== 'Not captured';
+  const unchanged = heldSomething && norm(previousText) === norm(newText);
+  const sourced = rest.filter(s => s.source && norm(s.text) !== norm(newText));
+  const previous: ConflictStatement | undefined = heldSomething && !unchanged
+    ? rest.find(s => !s.source) ?? { text: previousText }
+    : sourced[0] ?? rest[0];
+  const previousShown = heldSomething && !unchanged ? previousText : previous?.text ?? previousText;
+  // Free text gets its differing words highlighted; a single answer (a dropdown, yes/no) differs as a whole anyway.
+  // Free text only: the New answer can be edited in place before it's used.
+  const editable = conflict.kind === 'text';
+  const [draft, setDraft] = useState(newText);
+  const edited = editable && norm(draft) !== norm(newText);
+  const newShown = editable ? draft : newText;
+  // Highlights help compare the two as drafted; once the reviewer starts typing they'd only distract, so they go
+  // (both sides) — and come back if the edit is undone.
+  const diff = conflict.kind === 'text' && !edited ? diffWords(previousShown, newShown) : null;
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [draft]);
 
-  const words = (s: ConflictStatement) =>
-    (s.source && extracts?.find(x => x.source.type === s.source!.type && x.source.id === s.source!.id)?.text) || s.text;
   const sourceName = (s: ConflictStatement) =>
     !s.source ? 'Already in the document before this update' : s.source.type === 'file' && deleted.has(s.source.id) ? FILE_UNAVAILABLE : s.source.label;
 
   // Plain render functions (not components), so the tooltips aren't remounted on every render.
-  // ⓘ with where an answer came from on hover (and focus) — inside each box, on the right, with the date beside it
-  // when there's more than one source to tell apart.
-  const sourceInfo = (s: ConflictStatement, label: string) => (
+  const sourceInfo = (s: ConflictStatement | undefined, role: string) => s && (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
           type="button"
-          aria-label={`${label} answer from: ${sourceName(s)}`}
+          aria-label={`${role} answer from: ${sourceName(s)}`}
           className="inline-flex items-center justify-center w-5 h-5 rounded text-gray-500 hover:text-gray-800 cursor-default outline-none focus-visible:ring-2 focus-visible:ring-[rgb(154,38,214)]/50"
         >
           <Info className="w-3.5 h-3.5" aria-hidden="true" />
@@ -168,78 +185,71 @@ export function ConflictPanel({ id, customerId, fieldLabel, conflict, extracts, 
       </TooltipContent>
     </Tooltip>
   );
-  const label = (text: string, s?: ConflictStatement) => (
-    <span className="flex items-center gap-x-1.5 text-sm font-semibold text-gray-800">
+  const label = (text: string, s?: ConflictStatement, hint?: string) => (
+    <span className="flex items-center gap-x-1.5 text-body font-semibold text-gray-900">
       {text}
-      {s?.legal && <span className="rounded-full bg-white border border-gray-300 px-2 font-semibold text-gray-700">Legal</span>}
+      {hint && <span className="font-normal text-gray-600">{hint}</span>}
+      {sourceInfo(s, text)}
+      {s?.legal && <span className="rounded-full bg-white border border-gray-300 px-2 text-sm font-semibold text-gray-700">Legal</span>}
     </span>
   );
-  /** One answer: its words, and — on the right, inside the box — its date (when shown) and ⓘ. */
-  const box = (s: ConflictStatement, text: string, role: string, opts: { incoming?: boolean; quote?: boolean; date?: boolean; stretch?: boolean } = {}) => (
-    <div className={`${opts.stretch ? 'flex-1' : ''} flex items-start gap-2 rounded-md border bg-white pl-3 pr-1.5 py-2 ${opts.incoming ? 'border-rose-300 text-gray-900' : 'border-rose-200 text-gray-700'}`}>
-      <span className="flex-1 min-w-0 text-body break-words">{opts.quote ? <q>{text}</q> : text}</span>
-      <span className="flex items-center gap-1 flex-shrink-0 text-sm text-gray-600">
-        {opts.date && s.source && <DateLabel date={s.date} uncertain={s.dateUncertain} />}
-        {sourceInfo(s, role)}
-      </span>
-    </div>
-  );
-  const answer = (s: ConflictStatement, role: string, key: string, incoming = false, className = '') => (
-    <li key={key} className={`min-w-0 flex flex-col gap-1 ${className}`}>
-      {label(role, s)}
-      {box(s, words(s), role, { incoming, quote: true, date: showDates, stretch: true })}
-    </li>
-  );
-
-  // Several separate disagreements within one block of text: one Previous / New row per point, headings once. The
-  // phrases are the model's, not the source's exact words, so no quotation marks — Check transcript has those. When
-  // several sources changed points, each New shows its date, and wording a later source replaced sits under it as
-  // "Also said" (chainPoints).
-  if (conflict.points?.length) {
-    const rows = chainPoints(conflict.points);
-    const perRow = new Set(conflict.points.map(p => (p.source ? `${p.source.type}:${p.source.id}` : ''))).size > 1;
-    const asStatement = (p: ConflictPoint): ConflictStatement => ({ source: p.source, date: p.date, dateUncertain: p.dateUncertain, text: p.new });
-    return (
-      <div id={id} role="group" aria-label={`Conflict in ${fieldLabel}: ${rows.length} points`} className="mt-2 rounded-lg border border-rose-300 bg-rose-50 p-2.5">
-        <div className="grid gap-x-2.5 gap-y-2.5 sm:grid-cols-2">
-          <div className="hidden sm:block">{label('Previous')}</div>
-          <div className="hidden sm:block">{label('New')}</div>
-          {rows.map((r, i) => (
-            <Fragment key={i}>
-              <div className="min-w-0 flex flex-col gap-1">
-                <span className="sm:hidden">{label('Previous')}</span>
-                {box({ ...previous, text: r.previous }, r.previous, 'Previous')}
-              </div>
-              <div className="min-w-0 flex flex-col gap-1">
-                <span className="sm:hidden">{label('New')}</span>
-                {box(asStatement(r.latest), r.latest.new, 'New', { incoming: true, date: perRow })}
-                {r.also.map((a, j) => (
-                  <Fragment key={j}>
-                    <span className="mt-1">{label('Also said')}</span>
-                    {box(asStatement(a), a.new, 'Also said', { incoming: true, date: true })}
-                  </Fragment>
-                ))}
-              </div>
-            </Fragment>
-          ))}
+  // Highlight plus underline, so a difference never relies on colour alone. No padding or bold: the editable New box
+  // lays these same marks under its textarea, so they must take up exactly the space the plain text does.
+  const MARK = 'rounded-[3px] bg-yellow-200 underline decoration-2 decoration-amber-600 underline-offset-2';
+  const highlighted = (segments: DiffSegment[] | undefined, text: string, hidden = false) =>
+    segments
+      ? segments.map((seg, i) => (seg.changed
+        ? <mark key={i} className={`${MARK} ${hidden ? 'text-transparent' : 'text-gray-900'}`}>{seg.text}</mark>
+        : <Fragment key={i}>{seg.text}</Fragment>))
+      : text;
+  const TEXT = 'text-body leading-relaxed break-words whitespace-pre-wrap';
+  const option = (side: 'previous' | 'new', role: string, text: string, segments: DiffSegment[] | undefined, s: ConflictStatement | undefined) => (
+    <div className="min-w-0 flex flex-col gap-1.5">
+      {/* New says it can be typed into until it has been; then it says it was. */}
+      {label(role, s, side === 'new' && editable && !edited ? '(type to edit)' : undefined)}
+      <div className={`flex-1 flex flex-col gap-3 rounded-lg border bg-white pb-3 ${side === 'new' ? 'border-rose-300' : 'border-rose-200'} ${side === 'new' && editable ? 'hover:border-rose-400 focus-within:border-[rgb(154,38,214)] focus-within:ring-1 focus-within:ring-[rgb(154,38,214)]' : ''}`}>
+        {side === 'new' && editable ? (
+          // The highlighted text sits underneath a transparent textarea holding the same words, so the box reads like
+          // the Previous one but can be typed into.
+          <div className="relative flex-1">
+            <div aria-hidden="true" className={`absolute inset-0 px-3.5 pt-3 text-transparent ${TEXT}`}>{highlighted(segments, text, true)}{'\u200b'}</div>
+            <textarea
+              ref={textareaRef}
+              value={draft}
+              onChange={e => setDraft(e.target.value)}
+              rows={1}
+              aria-label={`New answer for ${fieldLabel} — you can edit it before using it`}
+              className={`relative block w-full resize-none overflow-hidden bg-transparent px-3.5 pt-3 text-gray-900 caret-gray-900 outline-none ${TEXT}`}
+            />
+          </div>
+        ) : (
+          <p className={`flex-1 px-3.5 pt-3 text-gray-900 ${TEXT}`}>{highlighted(segments, text || 'Not captured')}</p>
+        )}
+        <div className="flex justify-end px-3.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            data-use-answer=""
+            aria-label={`Use the ${role.toLowerCase()} answer for ${fieldLabel}`}
+            onClick={() => onUse(side, text)}
+          >
+            Use this
+          </Button>
         </div>
       </div>
-    );
-  }
+    </div>
+  );
 
   return (
-    <div id={id} role="group" aria-label={`Conflict in ${fieldLabel}`} className="mt-2 rounded-lg border border-rose-300 bg-rose-50 p-2.5">
-      <ul className="grid gap-2.5 sm:grid-cols-2">
-        {answer(previous, 'Previous', 'previous')}
-        {answer(statements[newIndex], 'New', 'new', true)}
-        {/* Other incoming sources stack under New, in the right-hand column, styled like it. */}
-        {visibleAlso.map((s, i) => answer(s, 'Also said', `also-${i}`, true, 'sm:col-start-2'))}
-      </ul>
-      {alsoSaid.length > MAX_ALSO && (
-        <button type="button" onClick={() => setShowAll(v => !v)} className="mt-2 sm:ml-[calc(50%+0.3125rem)] text-sm font-semibold text-[rgb(109,27,152)] hover:underline cursor-pointer">
-          {showAll ? 'Show fewer' : `Show ${alsoSaid.length - MAX_ALSO} more`}
-        </button>
-      )}
+    <div id={id} role="group" aria-label={`Conflict in ${fieldLabel}: choose an answer`} className="rounded-lg border border-rose-300 bg-rose-50 p-3">
+      {/* Hidden rather than removed once editing starts, so the boxes don't jump on the first keystroke. */}
+      <p className={`text-sm text-gray-700 mb-2.5 ${edited ? 'invisible' : ''}`} aria-hidden={edited || undefined}>
+        {conflict.kind === 'text' ? 'Differences are highlighted.' : 'Choose the answer to keep.'}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {option('previous', 'Previous', previousShown, diff?.before, previous)}
+        {option('new', edited ? 'New (edited)' : 'New', newShown, diff?.after, statements[newIndex])}
+      </div>
     </div>
   );
 }

@@ -21,6 +21,8 @@ export interface Demo {
   /** 'published': accept everything and publish. 'deleted': as published, then delete `deleteFile` from the Files tab. */
   end?: 'published' | 'deleted';
   deleteFile?: string;
+  /** Recordings that arrived while the run's conflicts were still open: waiting to be added, not blocked. */
+  queued?: string[];
 }
 
 export const CARE_PLAN_DEMOS: Record<string, Demo> = {
@@ -49,10 +51,13 @@ export const NUTRITION_DEMOS: Record<string, Demo> = {
 
 export const WIITM_DEMOS: Record<string, Demo> = {
   // Her completed form updated from her social worker's letter and then her 3-Month Review recording, in one run
-  // (AIOP-26206): her routine disagrees on two points across three versions (form, letter, recording — wake time
-  // chained into one row with "Also said"), living arrangements and pets are two-way, and social activities only adds
-  // (merged, nothing flagged). Picking just the recording from "Add a recording" gives the same without the letter.
+  // (AIOP-26206): routine, living arrangements and pets each conflict (whole Previous / New answers, differences
+  // highlighted), and social activities only adds (merged, nothing flagged). Picking just the recording from
+  // "Add a recording" gives the same without the letter.
   conflicts: { sources: ['file:vb-9', 'recording:wiitm-review3'] },
+  // The same, plus a Phone check-in recorded on the app after the review, arriving while those conflicts are open.
+  // It isn't blocked: it waits, named in the banner, and can be added once the last conflict is settled.
+  queued: { sources: ['file:vb-9', 'recording:wiitm-review3'], queued: ['recording:wiitm-phone'] },
 };
 
 export const PERSONAL_CARE_DEMOS: Record<string, Demo> = {

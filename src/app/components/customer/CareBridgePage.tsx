@@ -35,7 +35,7 @@ import { Waveform } from '../icons/Waveform';
 import { SubnavTabs } from '../tabs/SubnavTabs';
 import { useDeletedFileIds } from '../../data/fileStore';
 import { type FieldConflict, type SourceExtract } from './documents/sourceMerge';
-import { CheckSourceLabel, ConflictPanel, ConflictTag, SourceExtractPopover, checkSourceButtonClass } from './documents/SourceCheck';
+import { CheckSourceLabel, ConflictTag, SourceExtractPopover, WholeFieldConflict, checkSourceButtonClass } from './documents/SourceCheck';
 
 
 // ─── Care & Support Plan structure — the real "multi-document" taxonomy ──────
@@ -1066,6 +1066,14 @@ const VERA_WIITM_REVIEW_TRANSCRIPT: TranscriptLine[] = [
   /* 8 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '10:10', text: "Thank you Vera — I'll get your form updated." },
 ];
 
+// A short follow-up call after the 3-Month Review — the recording that arrives while that review's conflicts are still
+// open, in the `?demo=queued` What Is Important To Me demo. Adds to one field, contradicting nothing.
+const VERA_WIITM_PHONE_TRANSCRIPT: TranscriptLine[] = [
+  /* 0 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '14:20', text: "Just a quick call, Vera, to see how you're getting on at the lunch club." },
+  /* 1 */ { speaker: 'Vera', role: 'customer', time: '14:21', text: "Oh, I love it. And they're doing the carol service at St Editha's on the twentieth — Paul's taking me. I never miss it, every Christmas." },
+  /* 2 */ { speaker: 'Bernadette (Assessor)', role: 'assessor', time: '14:23', text: "That sounds lovely. I'll make a note of it." },
+];
+
 // Strip the CareBridge/AI-drafted framing from a recording's Care Plan
 // content — used for Arthur's and Vera's Initial Assessments. Vera's "Customer Care and
 // Support Plan" is being treated as an already-completed document (drafted
@@ -1294,6 +1302,22 @@ const RECORDINGS: Record<string, Recording[]> = {
       edits: { focus: 0 },
       isNew: true,
     },
+    {
+      // Arrives from the app while the 3-Month Review's conflicts are open — queued, not blocked (`?demo=queued`).
+      id: 'wiitm-phone',
+      label: 'Phone check-in',
+      recordingMeta: '11 Dec 2026 · 14:20–14:24 · 4 min',
+      recordedBy: 'Bernadette Shaw',
+      transcript: VERA_WIITM_PHONE_TRANSCRIPT,
+      focusDocumentName: 'What Is Important To Me',
+      isCarePlanFocus: false,
+      focusDocumentPath: 'documents/wiitm',
+      focusSections: [],
+      secondary: [],
+      chat: [],
+      edits: { focus: 0 },
+      isNew: true,
+    },
   ],
 };
 
@@ -1506,7 +1530,6 @@ function sectionCompletion(
  * conflicted suggestion too; only its Previous / New comparison underneath is rose, so that's what stands out),
  * captured and reviewed (plain), or still empty (dashed).
  */
-const PENDING_BOX = 'border-2 border-amber-300 bg-amber-50/40';
 function fieldBoxClass(captured: boolean, pending: boolean): string {
   if (pending) return 'border-2 border-amber-300 bg-amber-50/40';
   if (captured) return 'border border-gray-200 bg-white';
@@ -1578,9 +1601,6 @@ function EditableFormField({
   // Statements that disagree (AIOP-26206), still waiting on the reviewer.
   const conflict = field.update?.conflict;
   const conflictOpen = !!conflict && pending;
-  const describedBy = conflictOpen ? `${field.id}-conflict` : undefined;
-  const currentText = field.rows ? (field.rows.map(r => r.join(' · ')).join('; ') || 'No entries') : (field.value ?? '');
-  const conflictEdited = conflictOpen && currentText.trim() !== conflict!.suggested.trim();
   const inputClass = `w-full ${fieldBoxClass(captured, pending)} rounded-lg px-3 py-2 text-body text-gray-900 placeholder:text-gray-500 placeholder:italic focus:outline-none focus:ring-1 focus:ring-[rgb(154,38,214)] focus:border-[rgb(154,38,214)] transition-colors`;
 
   const labelEl = field.type === 'text' || field.type === 'select'
@@ -1592,8 +1612,19 @@ function EditableFormField({
   // selecting, checking a box, ...), all of which auto-accept.
   const accept = (patch: Partial<FormField> = {}) =>
     onChange({ ...patch, reviewed: true, reviewedBy: CURRENT_USER, reviewedAt: formatAcceptedAt(new Date()) });
-  // ...except while the field has a conflict: editing is how the reviewer settles it, and they accept it themselves.
-  const markReviewed = (patch: Partial<FormField> = {}) => (conflictOpen ? onChange(patch) : accept(patch));
+  const markReviewed = (patch: Partial<FormField> = {}) => accept(patch);
+  // A conflict is settled by choosing one whole answer (WholeFieldConflict) — which also accepts it, as choosing is
+  // the review. "Choose again" puts the choice back.
+  const useAnswer = (side: 'previous' | 'new', text: string) => {
+    const u = field.update!;
+    // "Previous" is the form's own earlier answer, or — when that isn't what's shown — a source's answer.
+    const isFormsOwn = text === describePreviousValue(u.previous);
+    accept(side === 'new'
+      ? (field.rows ? {} : { value: text })
+      : isFormsOwn || field.rows ? { value: u.previous.value, rows: u.previous.rows } : { value: text });
+  };
+  // Single answers and free text only: a table's drafted rows aren't kept anywhere once the previous ones are chosen.
+  const chooseAgain = () => onChange({ reviewed: false, reviewedBy: undefined, reviewedAt: undefined, value: conflict!.suggested });
 
   return (
     <div className="mb-5 last:mb-0" data-conflict-open={conflictOpen || undefined}>
@@ -1622,36 +1653,49 @@ function EditableFormField({
                 <button type="button" className={checkSourceButtonClass}><CheckSourceLabel /></button>
               </SourceExtractPopover>
             )}
-            {/* Rejects this one change from "Update document" (accepted or not), leaving the rest of the draft. On a
-                conflict both actions say what they do — "Keep previous" / "Accept new" — so a habit-click on
-                "Accept" down the page doesn't carry over. */}
-            {field.update && (
+            {/* Rejects this one change from "Update document" (accepted or not), leaving the rest of the draft. Not on
+                an unresolved conflict: there, "Use this" under each answer is the only action, so nothing gets
+                accepted (or thrown away) without a look at both. */}
+            {field.update && !conflictOpen && (
               <button
                 type="button"
                 onClick={() => onChange(revertFieldUpdate(field))}
                 className="inline-flex items-center gap-1 text-body font-medium text-amber-700 hover:text-amber-900 transition-colors cursor-pointer"
               >
-                {conflictOpen ? <><Undo2 className="w-3.5 h-3.5" /> Keep previous</> : <><X className="w-3.5 h-3.5" /> Discard</>}
+                <X className="w-3.5 h-3.5" /> Discard
               </button>
             )}
-            {pending && (
+            {pending && !conflictOpen && (
               <button
                 type="button"
                 onClick={() => accept()}
                 className="inline-flex items-center gap-1 text-body font-medium text-green-700 hover:text-green-900 transition-colors cursor-pointer"
               >
-                <Check className="w-3.5 h-3.5" /> {conflictOpen ? (conflictEdited ? 'Accept edit' : 'Accept new') : 'Accept'}
+                <Check className="w-3.5 h-3.5" /> Accept
               </button>
             )}
           </div>
         )}
       </div>
 
-      {/* A conflicted free-text answer wraps rather than scrolling sideways, so the whole of what replaces the old answer is in view. */}
-      {field.type === 'text' && conflictOpen && (
+      {/* Until a conflict's settled, the two whole answers stand in for the field — there's nothing to edit yet. */}
+      {conflictOpen && field.update && (
+        <WholeFieldConflict
+          id={`${field.id}-conflict`}
+          customerId={customer.id}
+          fieldLabel={field.label}
+          conflict={conflict!}
+          previousText={describePreviousValue(field.update.previous)}
+          newText={field.rows ? (field.rows.map(r => r.join(' · ')).join('; ') || 'No entries') : conflict!.suggested}
+          onUse={useAnswer}
+        />
+      )}
+
+      {!conflictOpen && (<>
+      {/* A free-text answer that had a conflict wraps rather than scrolling sideways, so the whole chosen answer is in view to edit. */}
+      {field.type === 'text' && conflict && (
         <AutoResizeTextarea
           id={field.id}
-          ariaDescribedBy={describedBy}
           value={field.value ?? ''}
           onChange={value => markReviewed({ value })}
           placeholder="Not yet captured"
@@ -1659,14 +1703,13 @@ function EditableFormField({
         />
       )}
 
-      {field.type === 'text' && !conflictOpen && (
+      {field.type === 'text' && !conflict && (
         <input
           id={field.id}
           type="text"
           value={field.value ?? ''}
           onChange={e => markReviewed({ value: e.target.value })}
           placeholder="Not yet captured"
-          aria-describedby={describedBy}
           className={inputClass}
         />
       )}
@@ -1674,7 +1717,6 @@ function EditableFormField({
       {field.type === 'textarea' && (
         <AutoResizeTextarea
           id={field.id}
-          ariaDescribedBy={describedBy}
           value={field.value ?? ''}
           onChange={value => markReviewed({ value })}
           placeholder="Not yet captured"
@@ -1743,20 +1785,10 @@ function EditableFormField({
       {field.type === 'table' && (field.itemColumns
         ? <EditableItemsField field={field} onChange={onChange} transcript={transcript} audioUrl={audioUrl} />
         : <EditableTableField field={field} pending={pending} captured={captured} onChange={onChange} />)}
-
-      {conflict && field.update && (
-        <ConflictPanel
-          id={`${field.id}-conflict`}
-          customerId={customer.id}
-          fieldLabel={field.label}
-          conflict={conflict}
-          extracts={field.update.extracts}
-          reviewed={!pending}
-        />
-      )}
+      </>)}
 
       {/* While a conflict is open its panel already shows what the field held. */}
-      {field.update && !conflictOpen && (field.update.previous.value || field.update.previous.rows?.length) && (
+      {field.update && !conflictOpen && (field.update.previous.value || field.update.previous.rows?.length) && (!!field.rows || field.value !== field.update.previous.value) && (
         <p className="mt-1.5 text-sm text-gray-600">
           <span className="font-medium">Previously:</span> {describePreviousValue(field.update.previous)}
         </p>
@@ -1769,6 +1801,12 @@ function EditableFormField({
           <Check className="w-3 h-3 text-[rgb(33,166,33)] flex-shrink-0" />
           <span className="text-xs text-[rgb(16,100,16)]">Accepted by {field.reviewedBy} on {field.reviewedAt}</span>
         </div>
+      )}
+      {/* A settled conflict can be reopened while the draft's still open — the choice is a review action like any other. */}
+      {conflict && field.update && field.reviewed === true && !field.rows && (
+        <button type="button" onClick={chooseAgain} className="ml-3 text-sm font-semibold text-[rgb(109,27,152)] hover:underline cursor-pointer">
+          Choose again
+        </button>
       )}
 
       {field.helpText && <p className="text-body text-gray-500 mt-1.5">{field.helpText}</p>}
@@ -2841,23 +2879,32 @@ function CarePlanMultiDocView({ recording }: { recording: Recording }) {
                     </SourceExtractPopover>
                   )}
                   {/* Rejects this one change from "Update document" (accepted or not), leaving the rest of the draft.
-                      On a conflict both actions say what they do (see EditableFormField). */}
-                  {selectedContent.update && (
+                      Not on an unresolved conflict — "Use this" is the only action there (see EditableFormField). */}
+                  {selectedContent.update && !proseConflictOpen && (
                     <button
                       type="button"
                       onClick={() => setProseSections(recording.id, { ...proseSections, [selectedId]: revertSectionUpdate(selectedContent) })}
                       className="inline-flex items-center gap-1 text-body font-medium text-amber-700 hover:text-amber-900 transition-colors cursor-pointer"
                     >
-                      {proseConflictOpen ? <><Undo2 className="w-3.5 h-3.5" /> Keep previous</> : <><X className="w-3.5 h-3.5" /> Discard</>}
+                      <X className="w-3.5 h-3.5" /> Discard
                     </button>
                   )}
-                  {selectedContent.reviewed === false ? (
+                  {proseConflictOpen ? null : selectedContent.reviewed === false ? (
                     <button
                       type="button"
                       onClick={() => setProseSections(recording.id, { ...proseSections, [selectedId]: { ...proseSections[selectedId], reviewed: true } })}
                       className="inline-flex items-center gap-1 text-body font-medium text-green-700 hover:text-green-900 transition-colors cursor-pointer"
                     >
-                      <Check className="w-3.5 h-3.5" /> {proseConflictOpen ? (selectedContent.text.trim() !== selectedContent.update!.conflict!.suggested.trim() ? 'Accept edit' : 'Accept new') : 'Accept'}
+                      <Check className="w-3.5 h-3.5" /> Accept
+                    </button>
+                  ) : selectedContent.update?.conflict ? (
+                    // A settled conflict can be reopened while the draft's still open.
+                    <button
+                      type="button"
+                      onClick={() => setProseSections(recording.id, { ...proseSections, [selectedId]: { ...proseSections[selectedId], text: selectedContent.update!.conflict!.suggested, reviewed: false } })}
+                      className="inline-flex items-center gap-1 text-body font-medium text-[rgb(109,27,152)] hover:underline cursor-pointer"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" /> Choose again
                     </button>
                   ) : (
                     // Accepted into this draft, not into the real, live assessment document it
@@ -2870,15 +2917,22 @@ function CarePlanMultiDocView({ recording }: { recording: Recording }) {
                 </div>
               )}
               {proseConflictOpen ? (
-                // A conflict (AIOP-26206): edits are kept (so "Accept new" can become "Accept edit"), but editing
-                // doesn't accept it — the reviewer accepts once it reads correctly.
-                <AutoResizeTextarea
-                  id={`section-${selectedId}`}
-                  ariaLabel={selectedItem.label}
-                  ariaDescribedBy={`section-${selectedId}-conflict`}
-                  value={selectedContent.text}
-                  onChange={text => setProseSections(recording.id, { ...proseSections, [selectedId]: { ...proseSections[selectedId], text } })}
-                  className={`w-full text-body text-gray-900 leading-relaxed rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[rgb(154,38,214)] focus:border-[rgb(154,38,214)] transition-colors ${PENDING_BOX}`}
+                // A conflict (AIOP-26206): the two whole versions stand in for the section until one is chosen.
+                <WholeFieldConflict
+                  id={`section-${selectedId}-conflict`}
+                  customerId={customer.id}
+                  fieldLabel={selectedItem.label}
+                  conflict={selectedContent.update!.conflict!}
+                  previousText={selectedContent.update!.previous.text ?? ''}
+                  newText={selectedContent.update!.conflict!.suggested}
+                  onUse={(side, text) => setProseSections(recording.id, {
+                    ...proseSections,
+                    [selectedId]: {
+                      ...proseSections[selectedId],
+                      text: side === 'previous' ? selectedContent.update!.previous.text || text : text,
+                      reviewed: true,
+                    },
+                  })}
                 />
               ) : (
                 <EditableBlock
@@ -2890,17 +2944,7 @@ function CarePlanMultiDocView({ recording }: { recording: Recording }) {
                   onChange={() => setProseSections(recording.id, { ...proseSections, [selectedId]: { ...proseSections[selectedId], reviewed: true } })}
                 />
               )}
-              {selectedContent.update?.conflict && (
-                <ConflictPanel
-                  id={`section-${selectedId}-conflict`}
-                  customerId={customer.id}
-                  fieldLabel={selectedItem.label}
-                  conflict={selectedContent.update.conflict}
-                  extracts={selectedContent.update.extracts}
-                  reviewed={selectedContent.reviewed !== false}
-                />
-              )}
-              {selectedContent.update?.previous.text && (
+              {selectedContent.update?.previous.text && !proseConflictOpen && selectedContent.text !== selectedContent.update.previous.text && (
                 <details className="mt-3 text-sm text-gray-600">
                   <summary className="cursor-pointer font-medium text-[rgb(109,27,152)]">Previous version</summary>
                   <p className="mt-2 whitespace-pre-line leading-relaxed">{selectedContent.update.previous.text}</p>

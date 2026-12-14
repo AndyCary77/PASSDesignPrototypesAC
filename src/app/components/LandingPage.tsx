@@ -42,15 +42,22 @@ const EDITH = '/customers/edith-caldwell';
 const ASSESSMENT_HERO: Section[] = [
   {
     title: 'Conflicts — sources that disagree',
-    intro: 'Previous vs New when a source contradicts what a document held.',
+    intro: 'The whole Previous and New answers side by side, differences highlighted — choose one, then edit.',
     items: [
       {
         label: 'What Is Important To Me — every type of conflict',
         to: `${VERA}/documents/wiitm?demo=conflicts`,
-        note: 'Vera Bramwell · two-way, several points in one answer, and several sources in one update',
+        note: 'Vera Bramwell · whole answers compared, from one source or several in one update',
         ticket: 'AIOP-26206',
         isNew: true,
         variants: [{ label: 'From one recording (add it yourself)', to: `${VERA}/documents/wiitm` }],
+      },
+      {
+        label: 'What Is Important To Me — a recording arrives during a conflict',
+        to: `${VERA}/documents/wiitm?demo=queued`,
+        note: 'Vera Bramwell · not blocked: it waits in the banner and is added once the conflicts are settled',
+        ticket: 'AIOP-26206',
+        isNew: true,
       },
       {
         label: 'Care and Support Plan — updated from six files',

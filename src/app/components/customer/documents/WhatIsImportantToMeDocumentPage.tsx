@@ -1,6 +1,6 @@
 import { createContext, useContext as useReactContext, useState, useRef, useEffect, Fragment } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { ArrowLeft, History, Printer, Trash2, Mic, ChevronDown, ChevronRight, Upload, Link2Off, Send, Check, Loader2, Info, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, History, Printer, Trash2, Mic, ChevronDown, ChevronRight, Upload, Link2Off, Send, Check, Loader2, Info, AlertTriangle, Clock } from 'lucide-react';
 import { Button } from '../../buttons/Button';
 import {
   DropdownMenu,
@@ -82,6 +82,10 @@ interface WiitmDocumentState {
   handleUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
   handleUnlink: () => void;
   startProcessing: (source: LinkedSource) => void;
+  /** Recordings that arrived while conflicts were open — waiting to be added rather than blocked, oldest first. */
+  queued: Recording[];
+  /** Adds the oldest waiting recording (once there are no conflicts left). */
+  addQueued: () => void;
   updateGroupFields: (ids: string[], updated: FormField[]) => void;
   publish: () => void;
 }
@@ -168,9 +172,35 @@ export function WiitmDocumentProvider({ children }: { children: React.ReactNode 
   const [processingStep, setProcessingStep] = useState<number | null>(null);
   const pendingSourceRef = useRef<LinkedSource>(null);
 
-  const startProcessing = (source: LinkedSource) => {
+  const runProcessing = (source: LinkedSource) => {
     pendingSourceRef.current = source;
     setProcessingStep(0);
+  };
+
+  // A recording that arrives while the draft still has conflicts open isn't blocked (the carer has already recorded it,
+  // and the app can't reliably know the document's state at the time) — it waits here, and is added once the conflicts
+  // are settled, so it's always merged against answers someone has chosen. `?demo=queued` lands with one waiting.
+  const [queued, setQueued] = useState<Recording[]>(() =>
+    isCompletedDocument
+      ? (WIITM_DEMOS[searchParams.get('demo') ?? '']?.queued ?? []).flatMap(key => {
+          const r = resolveRecordings(customer.id).find(x => `recording:${x.id}` === key);
+          return r ? [r] : [];
+        })
+      : [],
+  );
+  const startProcessing = (source: LinkedSource) => {
+    if (conflictCount > 0 && source?.type === 'recording') {
+      const r = resolveRecording(customer.id, source.id);
+      if (r) setQueued(q => (q.some(x => x.id === r.id) ? q : [...q, r]));
+      return;
+    }
+    runProcessing(source);
+  };
+  const addQueued = () => {
+    const [next, ...rest] = queued;
+    if (!next || conflictCount > 0) return;
+    setQueued(rest);
+    runProcessing({ type: 'recording', id: next.id });
   };
 
   // Un-publishes once the (simulated) processing run actually lands a new
@@ -203,7 +233,7 @@ export function WiitmDocumentProvider({ children }: { children: React.ReactNode 
 
   const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) startProcessing({ type: 'recording', id: UPLOAD_MATCHED_RECORDING_ID });
+    if (file) runProcessing({ type: 'recording', id: UPLOAD_MATCHED_RECORDING_ID });
     e.target.value = '';
   };
 
@@ -225,7 +255,7 @@ export function WiitmDocumentProvider({ children }: { children: React.ReactNode 
       value={{
         customer, navigate, dirty, setDirty, published, setPublished, linkedSource, linkedRecording,
         otherRecordings, allowance, limitReached, fields, pendingReview, pendingCount, conflictCount, processingStep, fileInputRef, handleUpload,
-        handleUnlink, startProcessing, updateGroupFields, publish,
+        handleUnlink, startProcessing, queued, addQueued, updateGroupFields, publish,
       }}
     >
       {children}
@@ -369,7 +399,7 @@ function RelinkDropdown() {
 export function WiitmDocumentContent() {
   const {
     customer, navigate, published, linkedSource, linkedRecording, otherRecordings, allowance, limitReached, fields, pendingReview, pendingCount,
-    conflictCount, processingStep, fileInputRef, handleUpload, startProcessing, updateGroupFields,
+    conflictCount, processingStep, fileInputRef, handleUpload, startProcessing, queued, addQueued, updateGroupFields,
     setDirty, publish,
   } = useWiitmDocument();
 
@@ -388,7 +418,7 @@ export function WiitmDocumentContent() {
     const el = document.querySelector<HTMLElement>('[data-conflict-open]');
     if (!el) return;
     window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - infoBarBottom - 80, behavior: 'smooth' });
-    el.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
+    el.querySelector<HTMLElement>('[data-use-answer], input, textarea')?.focus({ preventScroll: true });
   };
 
   return (
@@ -550,6 +580,27 @@ export function WiitmDocumentContent() {
             </div>
           </div>
 
+          {/* Recordings that arrived while conflicts were open: named, waiting, never lost. */}
+          {queued.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-white border-t border-purple-200 px-4 py-2.5">
+              <p className="flex items-start gap-2 text-body text-gray-800 min-w-0">
+                <Clock className="w-4 h-4 text-gray-600 flex-shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  <strong>{queued[0].label}</strong> ({queued[0].recordingMeta.split(' · ')[0]}, {queued[0].recordedBy})
+                  {queued.length > 1 && <> and {queued.length - 1} more</>}
+                  {conflictCount > 0
+                    ? <> {queued.length > 1 ? 'are' : 'is'} waiting to be added. Settle the {conflictCount === 1 ? 'conflict' : `${conflictCount} conflicts`} first.</>
+                    : <> {queued.length > 1 ? 'are' : 'is'} ready to be added.</>}
+                </span>
+              </p>
+              {conflictCount === 0 && (
+                <Button variant="secondary" size="sm" onClick={addQueued}>
+                  {queued.length > 1 ? `Add ${queued[0].label}` : 'Add it now'}
+                </Button>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 bg-purple-50 border-t border-purple-200 px-4 py-3">
             <div className="flex items-center gap-4">
               {linkedRecording && (
@@ -573,8 +624,8 @@ export function WiitmDocumentContent() {
               <Button variant="tertiary">Discard draft</Button>
               <Button
                 icon={<Send className="w-4 h-4" />}
-                disabled={pendingReview}
-                title={pendingReview ? 'Accept the outstanding drafted fields before publishing' : undefined}
+                disabled={pendingReview || queued.length > 0}
+                title={pendingReview ? 'Accept the outstanding drafted fields before publishing' : queued.length > 0 ? 'Add the waiting recording before publishing' : undefined}
                 onClick={publish}
               >
                 Publish

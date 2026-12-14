@@ -48,9 +48,9 @@ export interface FieldConflict {
   suggested: string;
   /**
    * Free text only: when one block of text disagrees on several separate points ("lives with a dog" vs "a cat", and
-   * "walks on Saturdays" vs "Fridays"), each point as its own pair — the earlier wording and the new. The drafted
-   * answer may blend the two, so the review shows these rows rather than the two whole answers. In the product these
-   * are the pairs the model returns; here they're authored.
+   * "walks on Saturdays" vs "Fridays"), each point as its own pair — the earlier wording and the new. In the product
+   * these are the pairs the model returns; here they're authored. Kept as data only: since 14 Dec the review compares
+   * the two whole answers with the differing words highlighted (diffWords), rather than showing these snippets.
    */
   points?: ConflictPoint[];
 }
@@ -63,36 +63,53 @@ export interface ConflictPoint extends SourceMeta {
   source?: SourceRef;
 }
 
-/** A row in the review: one point, followed across every source in the run that changed it. */
-export interface ConflictRow {
-  /** The wording before this update (what the form held, as far as the run can tell). */
-  previous: string;
-  /** The wording now drafted in, and the source it came from. */
-  latest: ConflictPoint;
-  /** Wordings from sources merged in between, replaced by a later one — oldest first. */
-  also: ConflictPoint[];
+/** A run of words in a whole-field comparison, and whether it differs from the other version. */
+export interface DiffSegment {
+  text: string;
+  changed: boolean;
 }
 
 /**
- * Turns a run's pairs into rows. Each source is merged against the draft as it stood, so when a later source
- * disagrees with wording an earlier source brought in, its pair's `previous` is that earlier wording: those link into
- * one row (10am → 8am → 7am), with the in-between wording kept as "Also said". A pair that links to nothing starts its
- * own row. Linking is plain text matching on the model's phrases — if it rewords between merges, the pairs simply stay
- * as separate rows, each with its source.
+ * Word-level comparison of two versions of a field, for the conflict review: each side comes back as segments, with
+ * the words the other side doesn't have marked as changed. Plain text matching (longest common subsequence of words),
+ * not the model — so it's deterministic and always agrees with what's on screen. Spaces between two changed words are
+ * folded into the change, so a reworded phrase highlights as one run.
  */
-export function chainPoints(points: ConflictPoint[]): ConflictRow[] {
-  const norm = (t: string) => t.trim().replace(/\s+/g, ' ').replace(/[.]$/, '').toLowerCase();
-  const rows: ConflictRow[] = [];
-  for (const p of points) {
-    const row = rows.find(r => norm(r.latest.new) === norm(p.previous));
-    if (row) {
-      row.also.push(row.latest);
-      row.latest = p;
-    } else {
-      rows.push({ previous: p.previous, latest: p, also: [] });
+export function diffWords(before: string, after: string): { before: DiffSegment[]; after: DiffSegment[] } {
+  const tokens = (t: string) => t.match(/\S+|\s+/g) ?? [];
+  const a = tokens(before);
+  const b = tokens(after);
+  // Case and punctuation don't count as a difference ("exercises. Then" vs "and then"): only the words do.
+  const bare = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}:'’]/gu, '');
+  const same = (x: string, y: string) => (/^\s+$/.test(x) && /^\s+$/.test(y)) || x === y || (bare(x) !== '' && bare(x) === bare(y));
+  // LCS table, filled from the end.
+  const lcs: number[][] = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      lcs[i][j] = same(a[i], b[j]) ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
     }
   }
-  return rows;
+  const aChanged = new Array(a.length).fill(true);
+  const bChanged = new Array(b.length).fill(true);
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    if (same(a[i], b[j])) { aChanged[i] = false; bChanged[j] = false; i++; j++; }
+    else if (lcs[i + 1][j] >= lcs[i][j + 1]) i++;
+    else j++;
+  }
+  const segments = (toks: string[], changed: boolean[]): DiffSegment[] => {
+    // A space between two changed words joins them.
+    const flags = toks.map((t, i) => changed[i] || (/^\s+$/.test(t) && changed[i - 1] === true && changed[i + 1] === true));
+    // A space never counts as a change on its own.
+    toks.forEach((t, i) => { if (/^\s+$/.test(t) && !(flags[i - 1] && flags[i + 1])) flags[i] = false; });
+    const out: DiffSegment[] = [];
+    toks.forEach((t, i) => {
+      const last = out[out.length - 1];
+      if (last && last.changed === flags[i]) last.text += t;
+      else out.push({ text: t, changed: flags[i] });
+    });
+    return out;
+  };
+  return { before: segments(a, aChanged), after: segments(b, bChanged) };
 }
 
 /** One source's answer for a field, before merging. */

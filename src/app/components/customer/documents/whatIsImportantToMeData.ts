@@ -172,6 +172,13 @@ const WIITM_UPDATES: Record<string, Record<string, Record<string, WiitmFieldUpda
         highlight: "Paul brings his dog Biscuit when he comes on a Sunday. I don't mind him, he's a good boy.",
       },
     },
+    'recording:wiitm-phone': {
+      important_places: {
+        value: "I always celebrate my birthday and for my birthday, I always go to the Air Museum. Every Christmas I go to the carol service at St Editha's — Paul takes me.",
+        line: 1,
+        highlight: "They're doing the carol service at St Editha's on the twentieth — Paul's taking me. I never miss it, every Christmas.",
+      },
+    },
     'file:vb-9': {
       life_routines: {
         value: "I wake up at about 8:00 a.m., when my son Paul leaves for work, and then I have some breakfast and then I go for a walk, and then I have a little lunch, and then I watch some telly, then I have some dinner, and then I go to sleep.",
