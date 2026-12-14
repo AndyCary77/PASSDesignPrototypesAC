@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { AlertTriangle, File as FileIcon, FileX, Info, Mic, Search } from 'lucide-react';
+import { AlertTriangle, Check, File as FileIcon, FileX, Info, Mic, Search, Undo2 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip';
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover';
 import { FILE_UNAVAILABLE, useDeletedFileIds } from '../../../data/fileStore';
@@ -8,7 +8,6 @@ import {
   formatSourceDate, isDateKnown,
   diffWords, type ConflictStatement, type DiffSegment, type FieldConflict, type SourceExtract, type SourceRef,
 } from './sourceMerge';
-import { Button } from '../../buttons/Button';
 
 // The review-side pieces for drafts built from files, and from more than one source (AIOP-24513, AIOP-25366):
 //  • Check source — the passage a field or section came from, with where in the file, and a way to open it.
@@ -104,14 +103,14 @@ export function ConflictTag() {
 }
 
 /**
- * In place of a field or section's answer while it has an unresolved conflict (AIOP-26206), the two whole versions
- * side by side — Previous (what the field held before this update) and New (what Assessment Hero drafted) — with the
- * words that differ highlighted, and "Use this" under each. Choosing one is the only way to settle it: there's no
- * Accept / Discard on a conflicted field, and the field's own control is replaced by this until a choice is made, so
- * it can't be accepted without looking. Free text: the New box is itself editable, so a reviewer who wants neither
- * answer as drafted types their own version there and uses that — no extra mode or buttons. Once they start typing,
- * the highlights go from both boxes and its label becomes "New (edited)". No "Merged" option: on a real contradiction a merge holds both
- * answers, which is the contradiction itself.
+ * In place of a field or section's answer while it has an unresolved conflict (AIOP-26206): the same draft review as
+ * any other field, just with what it replaces shown beside it. New is styled exactly like a drafted field (amber) and
+ * has the usual "Accept"; Previous sits beside it as a plain, read-only box with "Keep this". The words that differ are
+ * highlighted. The "Conflict" tag by the field label is the only conflict-specific styling. Choosing is the only way to
+ * settle it — the field's own Accept / Discard are hidden until then. Free text: New is editable in place ("type to
+ * edit"), so a reviewer who wants neither as drafted types their own version and accepts that; once they start
+ * typing, the highlights go from both boxes and its label becomes "New (edited)". No "Merged" option: on a real
+ * contradiction a merge holds both answers, which is the contradiction itself.
  *
  * Only ever two answers: any further source replaced along the way isn't listed (Check source still has every
  * passage). Where each version came from is on hover of the ⓘ beside its label.
@@ -193,9 +192,10 @@ export function WholeFieldConflict({ id, customerId, fieldLabel, conflict, previ
       {s?.legal && <span className="rounded-full bg-white border border-gray-300 px-2 text-sm font-semibold text-gray-700">Legal</span>}
     </span>
   );
-  // Highlight plus underline, so a difference never relies on colour alone. No padding or bold: the editable New box
-  // lays these same marks under its textarea, so they must take up exactly the space the plain text does.
-  const MARK = 'rounded-[3px] bg-yellow-200 underline decoration-2 decoration-amber-600 underline-offset-2';
+  // A soft, rounded highlight. The rounding's breathing room comes from a box-shadow in the same colour rather than
+  // padding, and there's no bold: the editable New box lays these same marks under its textarea, so they must take up
+  // exactly the space the plain text does. box-decoration-clone rounds each line of a highlight that wraps.
+  const MARK = 'rounded-[4px] bg-[#fef6c0] shadow-[0_0_0_2px_#fef6c0] box-decoration-clone';
   const highlighted = (segments: DiffSegment[] | undefined, text: string, hidden = false) =>
     segments
       ? segments.map((seg, i) => (seg.changed
@@ -203,53 +203,50 @@ export function WholeFieldConflict({ id, customerId, fieldLabel, conflict, previ
         : <Fragment key={i}>{seg.text}</Fragment>))
       : text;
   const TEXT = 'text-body leading-relaxed break-words whitespace-pre-wrap';
+  // The same text-link actions a drafted field has in its header row: Accept (green) on New; Keep this (amber, like
+  // Discard — it keeps what was there) on Previous.
+  const ACTION = 'inline-flex items-center gap-1 whitespace-nowrap text-body font-medium transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[rgb(154,38,214)]/50 rounded';
   const option = (side: 'previous' | 'new', role: string, text: string, segments: DiffSegment[] | undefined, s: ConflictStatement | undefined) => (
     <div className="min-w-0 flex flex-col gap-1.5">
-      {/* New says it can be typed into until it has been; then it says it was. */}
-      {label(role, s, side === 'new' && editable && !edited ? '(type to edit)' : undefined)}
-      <div className={`flex-1 flex flex-col gap-3 rounded-lg border bg-white pb-3 ${side === 'new' ? 'border-rose-300' : 'border-rose-200'} ${side === 'new' && editable ? 'hover:border-rose-400 focus-within:border-[rgb(154,38,214)] focus-within:ring-1 focus-within:ring-[rgb(154,38,214)]' : ''}`}>
-        {side === 'new' && editable ? (
-          // The highlighted text sits underneath a transparent textarea holding the same words, so the box reads like
-          // the Previous one but can be typed into.
-          <div className="relative flex-1">
-            <div aria-hidden="true" className={`absolute inset-0 px-3.5 pt-3 text-transparent ${TEXT}`}>{highlighted(segments, text, true)}{'\u200b'}</div>
-            <textarea
-              ref={textareaRef}
-              value={draft}
-              onChange={e => setDraft(e.target.value)}
-              rows={1}
-              aria-label={`New answer for ${fieldLabel} — you can edit it before using it`}
-              className={`relative block w-full resize-none overflow-hidden bg-transparent px-3.5 pt-3 text-gray-900 caret-gray-900 outline-none ${TEXT}`}
-            />
-          </div>
+      <div className="flex items-center justify-between gap-3">
+        {/* New says it can be typed into until it has been; then it says it was. */}
+        {label(role, s, side === 'new' && editable && !edited ? '(type to edit)' : undefined)}
+        {side === 'new' ? (
+          <button type="button" data-use-answer="" aria-label={`Accept the new answer for ${fieldLabel}`} onClick={() => onUse('new', text)} className={`${ACTION} text-green-700 hover:text-green-900`}>
+            <Check className="w-3.5 h-3.5" aria-hidden="true" /> Accept
+          </button>
         ) : (
-          <p className={`flex-1 px-3.5 pt-3 text-gray-900 ${TEXT}`}>{highlighted(segments, text || 'Not captured')}</p>
+          <button type="button" data-use-answer="" aria-label={`Keep the previous answer for ${fieldLabel}`} onClick={() => onUse('previous', text)} className={`${ACTION} text-amber-700 hover:text-amber-900`}>
+            <Undo2 className="w-3.5 h-3.5" aria-hidden="true" /> Keep this
+          </button>
         )}
-        <div className="flex justify-end px-3.5">
-          <Button
-            variant="secondary"
-            size="sm"
-            data-use-answer=""
-            aria-label={`Use the ${role.toLowerCase()} answer for ${fieldLabel}`}
-            onClick={() => onUse(side, text)}
-          >
-            Use this
-          </Button>
-        </div>
       </div>
+      {side === 'new' && editable ? (
+        // A drafted field's amber box. The highlighted text sits underneath a transparent textarea holding the same
+        // words, so it reads like the Previous box but can be typed into.
+        <div className="relative flex-1 rounded-lg border-2 border-amber-300 bg-amber-50/40 focus-within:border-[rgb(154,38,214)] focus-within:ring-1 focus-within:ring-[rgb(154,38,214)] transition-colors">
+          <div aria-hidden="true" className={`absolute inset-0 px-3 py-2 text-transparent ${TEXT}`}>{highlighted(segments, text, true)}{'\u200b'}</div>
+          <textarea
+            ref={textareaRef}
+            value={draft}
+            onChange={e => setDraft(e.target.value)}
+            rows={1}
+            aria-label={`New answer for ${fieldLabel} — you can edit it before accepting it`}
+            className={`relative block w-full resize-none overflow-hidden bg-transparent px-3 py-2 text-gray-900 caret-gray-900 outline-none ${TEXT}`}
+          />
+        </div>
+      ) : (
+        <p className={`flex-1 rounded-lg px-3 py-2 ${TEXT} ${side === 'new' ? 'border-2 border-amber-300 bg-amber-50/40 text-gray-900' : 'border border-gray-200 bg-white text-gray-800'}`}>
+          {text ? highlighted(segments, text) : <span className="italic text-gray-500">Not captured</span>}
+        </p>
+      )}
     </div>
   );
 
   return (
-    <div id={id} role="group" aria-label={`Conflict in ${fieldLabel}: choose an answer`} className="rounded-lg border border-rose-300 bg-rose-50 p-3">
-      {/* Hidden rather than removed once editing starts, so the boxes don't jump on the first keystroke. */}
-      <p className={`text-sm text-gray-700 mb-2.5 ${edited ? 'invisible' : ''}`} aria-hidden={edited || undefined}>
-        {conflict.kind === 'text' ? 'Differences are highlighted.' : 'Choose the answer to keep.'}
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {option('previous', 'Previous', previousShown, diff?.before, previous)}
-        {option('new', edited ? 'New (edited)' : 'New', newShown, diff?.after, statements[newIndex])}
-      </div>
+    <div id={id} role="group" aria-label={`Conflict in ${fieldLabel}: keep the previous answer or accept the new one`} className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+      {option('previous', 'Previous', previousShown, diff?.before, previous)}
+      {option('new', edited ? 'New (edited)' : 'New', newShown, diff?.after, statements[newIndex])}
     </div>
   );
 }
