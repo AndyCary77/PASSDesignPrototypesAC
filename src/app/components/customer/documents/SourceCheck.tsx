@@ -105,11 +105,11 @@ export function ConflictTag() {
 /**
  * In place of a field or section's answer while it has an unresolved conflict (AIOP-26206): the same draft review as
  * any other field, just with what it replaces shown beside it. New is styled exactly like a drafted field (amber) and
- * has the usual "Accept"; Previous sits beside it as a plain, read-only box with "Keep this". The words that differ are
- * highlighted. The "Conflict" tag by the field label is the only conflict-specific styling. Choosing is the only way to
+ * has the usual "Accept"; Previous sits beside it as a plain, read-only box with "Keep this", the words New changes
+ * highlighted in it (New itself carries no marks). The "Conflict" tag by the field label is the only conflict-specific styling. Choosing is the only way to
  * settle it — the field's own Accept / Discard are hidden until then. Free text: New is editable in place ("type to
  * edit"), so a reviewer who wants neither as drafted types their own version and accepts that; once they start
- * typing, the highlights go from both boxes and its label becomes "New (edited)". No "Merged" option: on a real
+ * typing, Previous's highlights go and New's label becomes "New (edited)". No "Merged" option: on a real
  * contradiction a merge holds both answers, which is the contradiction itself.
  *
  * Only ever two answers: any further source replaced along the way isn't listed (Check source still has every
@@ -151,8 +151,8 @@ export function WholeFieldConflict({ id, customerId, fieldLabel, conflict, previ
   const [draft, setDraft] = useState(newText);
   const edited = editable && norm(draft) !== norm(newText);
   const newShown = editable ? draft : newText;
-  // Highlights help compare the two as drafted; once the reviewer starts typing they'd only distract, so they go
-  // (both sides) — and come back if the edit is undone.
+  // Previous's highlights compare it with New as drafted; once the reviewer starts typing they'd only distract, so they
+  // go — and come back if the edit is undone.
   const diff = conflict.kind === 'text' && !edited ? diffWords(previousShown, newShown) : null;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -192,14 +192,20 @@ export function WholeFieldConflict({ id, customerId, fieldLabel, conflict, previ
       {s?.legal && <span className="rounded-full bg-white border border-gray-300 px-2 text-sm font-semibold text-gray-700">Legal</span>}
     </span>
   );
-  // A soft, rounded highlight. The rounding's breathing room comes from a box-shadow in the same colour rather than
-  // padding, and there's no bold: the editable New box lays these same marks under its textarea, so they must take up
-  // exactly the space the plain text does. box-decoration-clone rounds each line of a highlight that wraps.
-  const MARK = 'rounded-[4px] bg-[#fef6c0] shadow-[0_0_0_2px_#fef6c0] box-decoration-clone';
-  const highlighted = (segments: DiffSegment[] | undefined, text: string, hidden = false) =>
+  // Only Previous is marked: a soft, rounded yellow highlight on the words New changes. New stays a clean drafted box
+  // (no marks to clash with spelling/grammar underlines while it's edited). Inline so it doesn't depend on utility
+  // classes being generated; box-decoration clone rounds each line of a highlight that wraps.
+  const MARK: React.CSSProperties = {
+    background: '#fef6c0',
+    borderRadius: 4,
+    boxShadow: '0 0 0 2px #fef6c0',
+    boxDecorationBreak: 'clone',
+    WebkitBoxDecorationBreak: 'clone',
+  };
+  const highlighted = (segments: DiffSegment[] | undefined, text: string) =>
     segments
       ? segments.map((seg, i) => (seg.changed
-        ? <mark key={i} className={`${MARK} ${hidden ? 'text-transparent' : 'text-gray-900'}`}>{seg.text}</mark>
+        ? <mark key={i} style={MARK} className="text-gray-900">{seg.text}</mark>
         : <Fragment key={i}>{seg.text}</Fragment>))
       : text;
   const TEXT = 'text-body leading-relaxed break-words whitespace-pre-wrap';
@@ -222,17 +228,15 @@ export function WholeFieldConflict({ id, customerId, fieldLabel, conflict, previ
         )}
       </div>
       {side === 'new' && editable ? (
-        // A drafted field's amber box. The highlighted text sits underneath a transparent textarea holding the same
-        // words, so it reads like the Previous box but can be typed into.
-        <div className="relative flex-1 rounded-lg border-2 border-amber-300 bg-amber-50/40 focus-within:border-[rgb(154,38,214)] focus-within:ring-1 focus-within:ring-[rgb(154,38,214)] transition-colors">
-          <div aria-hidden="true" className={`absolute inset-0 px-3 py-2 text-transparent ${TEXT}`}>{highlighted(segments, text, true)}{'\u200b'}</div>
+        // A drafted field's amber box, typed into like any other.
+        <div className="flex-1 rounded-lg border-2 border-amber-300 bg-amber-50/40 focus-within:border-[rgb(154,38,214)] focus-within:ring-1 focus-within:ring-[rgb(154,38,214)] transition-colors">
           <textarea
             ref={textareaRef}
             value={draft}
             onChange={e => setDraft(e.target.value)}
             rows={1}
             aria-label={`New answer for ${fieldLabel} — you can edit it before accepting it`}
-            className={`relative block w-full resize-none overflow-hidden bg-transparent px-3 py-2 text-gray-900 caret-gray-900 outline-none ${TEXT}`}
+            className={`block w-full resize-none overflow-hidden bg-transparent px-3 py-2 text-gray-900 outline-none ${TEXT}`}
           />
         </div>
       ) : (
@@ -246,7 +250,7 @@ export function WholeFieldConflict({ id, customerId, fieldLabel, conflict, previ
   return (
     <div id={id} role="group" aria-label={`Conflict in ${fieldLabel}: keep the previous answer or accept the new one`} className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
       {option('previous', 'Previous', previousShown, diff?.before, previous)}
-      {option('new', edited ? 'New (edited)' : 'New', newShown, diff?.after, statements[newIndex])}
+      {option('new', edited ? 'New (edited)' : 'New', newShown, undefined, statements[newIndex])}
     </div>
   );
 }
