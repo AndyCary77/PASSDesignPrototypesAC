@@ -237,6 +237,12 @@ export interface ItemReview {
   reviewedBy?: string;
   reviewedAt?: string;
   sourceLines?: TranscriptReference[];
+  /**
+   * Values Assessment Hero judged rather than took from the source (AIOP-26707: a risk assessment's Level of risk),
+   * keyed by column index, each with its one-sentence reason. Shown under that control, labelled as Assessment Hero's
+   * judgement, only while the item awaits review — whether the reason is kept after publishing is still an open question.
+   */
+  judgements?: Record<number, string>;
 }
 
 /** How many drafted things are still waiting on a reviewer: a plain field counts once; an item group counts each of its pending items. */
@@ -1992,6 +1998,17 @@ function EditableItemsField({
                           className={`${controlClass} min-h-[2.75rem]`}
                         />
                       )}
+                      {/* A value Assessment Hero judged rather than heard (AIOP-26707's Level of risk): its reason, labelled
+                          as the AI's call, so the reviewer checks it fits this person. Editing accepts the item, which hides it. */}
+                      {pending && review.judgements?.[j] && (
+                        <div className="mt-2 flex items-start gap-2 rounded-md border border-[rgb(214,178,235)] bg-[rgb(248,240,253)] px-3 py-2">
+                          <Sparkles className="w-4 h-4 text-[rgb(154,38,214)] flex-shrink-0 mt-0.5" aria-hidden="true" />
+                          <p className="text-sm text-gray-800">
+                            <span className="font-semibold text-[rgb(110,20,160)]">Assessment Hero's judgement{cell ? ` (${cell})` : ''}:</span>{' '}
+                            {review.judgements[j]} Not said in the recording, so check it fits before accepting.
+                          </p>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1999,7 +2016,7 @@ function EditableItemsField({
               {review?.reviewed && review.reviewedAt && (
                 <div className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-[rgb(232,247,232)] border border-[rgb(178,224,178)] px-2.5 py-1">
                   <Check className="w-3 h-3 text-[rgb(33,166,33)] flex-shrink-0" />
-                  <span className="text-xs text-[rgb(16,100,16)]">Accepted by {review.reviewedBy} on {review.reviewedAt}</span>
+                  <span className="text-sm text-[rgb(16,100,16)]">Accepted by {review.reviewedBy} on {review.reviewedAt}</span>
                 </div>
               )}
             </div>

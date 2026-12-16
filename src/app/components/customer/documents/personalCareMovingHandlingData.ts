@@ -22,9 +22,22 @@ import type { FillPatch } from './nutritionHydrationData';
 // point at rather than a drafted field with nowhere to trace back to.
 // Repeating-group shapes, as the live platform lays them out (see EditableItemsField in CareBridgePage.tsx): a Product
 // is picked from a fixed list with a free-text Location; a risk is a free-text Hazard / Risk / Control measures trio.
+// Support need and Level of risk aren't on this template's risk groups: they're added to show AIOP-26707's risk
+// judgement (they mirror the BBC SD05 care plan's risk rows). Level of risk is the value Assessment Hero judges rather
+// than takes from the source, so each drafted one carries its reason (`judgements`, column RISK_LEVEL_COL).
 export const PRODUCT_OPTIONS = ['Flannel', 'Towels', 'Soap', 'Shampoo', 'Toothbrush', 'Other'];
 const PRODUCT_ITEM = [{ label: 'Product', options: PRODUCT_OPTIONS }, { label: 'Location' }];
-const RISK_ITEM = [{ label: 'Hazard' }, { label: 'Risk' }, { label: 'Control measures' }];
+const RISK_SUPPORT_NEEDS = ['Personal care', 'Showering and bathing', 'Mobility', 'Transfers', 'Skin integrity', 'Other'];
+const RISK_LEVELS = ['Low', 'Medium', 'High'];
+const RISK_ITEM = [
+  { label: 'Support need', options: RISK_SUPPORT_NEEDS },
+  { label: 'Hazard' },
+  { label: 'Risk' },
+  { label: 'Level of risk', options: RISK_LEVELS },
+  { label: 'Control measures' },
+];
+const RISK_COLUMNS = RISK_ITEM.map(c => c.label);
+const RISK_LEVEL_COL = 3;
 
 export const PERSONAL_CARE_FIELDS: FormField[] = [
   {
@@ -72,7 +85,7 @@ export const PERSONAL_CARE_FIELDS: FormField[] = [
   },
 
   { id: 'products-1', label: 'Products', type: 'table', columns: ['Product', 'Location'], itemColumns: PRODUCT_ITEM },
-  { id: 'risk-control-1', label: 'Risk and control measures', type: 'table', columns: ['Hazard', 'Risk', 'Control measures'], itemColumns: RISK_ITEM },
+  { id: 'risk-control-1', label: 'Risk and control measures', type: 'table', columns: RISK_COLUMNS, itemColumns: RISK_ITEM },
 
   {
     id: 'body-shape', label: 'Body shape/size/limbs/restrictions', type: 'text', reviewed: false,
@@ -113,12 +126,13 @@ export const PERSONAL_CARE_FIELDS: FormField[] = [
     id: 'risks-control-measures',
     label: 'Risks and control measures',
     type: 'table',
-    columns: ['Hazard', 'Risk', 'Control measures'],
+    columns: RISK_COLUMNS,
     itemColumns: RISK_ITEM,
-    rows: [['Dizziness when showering', 'Risk of fall in shower', 'Carer to remain nearby when Arthur is showering']],
+    rows: [['Showering and bathing', 'Dizziness when showering', 'Risk of fall in shower', 'Medium', 'Carer to remain nearby when Arthur is showering']],
     itemReviews: [{
       reviewed: false,
       sourceLines: [{ index: 10, highlight: "someone just being nearby in case I go a bit dizzy, it's happened once or twice." }],
+      judgements: { [RISK_LEVEL_COL]: 'Arthur has gone dizzy in the shower once or twice, but stands at the rail and does most of it himself.' },
     }],
   },
 
@@ -228,12 +242,17 @@ export const VERA_PERSONAL_CARE_FILL: Record<string, FillPatch> = {
       ],
       sourceLines: [L(13, 'My flannels and towels are in the airing cupboard on the landing, second shelf. Soap and shampoo are on the shelf above the bathroom sink, and my toothbrush lives in the glass on the sink. The barrier cream is in the top drawer of the cabinet by my bed.')],
     },
+    // Control measures left empty: Vera describes the hazard but nobody says what to do about it, and AIOP-26707 never
+    // adds standard good-practice measures the source doesn't mention.
     'risk-control-1': {
       rows: [[
+        'Showering and bathing',
         'Wet soap and shampoo bottle slipping from her grip in the shower',
-        'Vera could drop them and slip while reaching to pick them up',
-        'Use a pump bottle for shampoo and keep soap in a wash mitt. The carer keeps products within reach and hands them to Vera.',
+        'Vera could slip and fall while reaching for a dropped product',
+        'Medium',
+        '',
       ]],
+      itemJudgements: [{ [RISK_LEVEL_COL]: 'Vera has dropped them and nearly slipped more than once, and she showers twice a week.' }],
       sourceLines: [L(15, "I can't grip a bar of soap, it shoots out of my hands. And the shampoo bottle's the same when it's wet, I've dropped it more than once in the shower and nearly slipped reaching for it.")],
     },
     'body-shape': {
@@ -285,21 +304,31 @@ export const VERA_PERSONAL_CARE_FILL: Record<string, FillPatch> = {
       sourceLines: [L(21, "The rubber feet on the perching stool get loose, so check they're on and the legs are locked before I sit. The frame's feet want a look too, they wear down.")],
     },
     'risks-control-measures': {
+      // Control measures are only what was said (AIOP-26707): the perching stool and someone with her throughout; standing
+      // beside her until she has her balance.
       rows: [
         [
+          'Showering and bathing',
           'Wet shower room floor',
-          'Vera could slip and fall. She has already had a fall that fractured her hip.',
-          'Carer stays with Vera for the whole shower and dries the floor afterwards.',
+          'Vera could slip and fall in the shower.',
+          'High',
+          'Vera sits on the perching stool. The carer stays with her for the whole shower.',
         ],
         [
+          'Mobility',
           'Dizziness when standing up',
-          'Vera could lose her balance and fall. She has said her new blood pressure tablets make her dizzy on standing.',
-          'Carer stands beside Vera and lets her get her balance before she sets off with the frame. Report any dizziness to the office.',
+          'Vera could lose her balance and fall when she stands up.',
+          'Medium',
+          'The carer stands beside Vera and lets her get her balance before she sets off with the frame.',
         ],
       ],
       itemSourceLines: [
-        [L(5, "the floor gets so wet and I'm frightened of slipping")],
-        [L(17, 'I get dizzy sometimes when I stand up')],
+        [L(5, "I sit on the perching stool and I'd like someone with me the whole time, the floor gets so wet and I'm frightened of slipping")],
+        [L(17, "I get dizzy sometimes when I stand up, it's the new blood pressure tablets"), L(19, 'Someone needs to stand beside me and let me get my balance before I set off with the frame.')],
+      ],
+      itemJudgements: [
+        { [RISK_LEVEL_COL]: 'Vera has had a fall before, the floor gets very wet, and she is frightened of slipping.' },
+        { [RISK_LEVEL_COL]: 'She gets dizzy sometimes on standing since starting new tablets, but has her frame and someone beside her.' },
       ],
       sourceLines: [L(5, "the floor gets so wet and I'm frightened of slipping"), L(17, 'I get dizzy sometimes when I stand up')],
     },

@@ -68,6 +68,8 @@ export const NUTRITION_GROUPS: NutritionGroup[] = [
 export type FillPatch = Record<string, Pick<FormField, 'value' | 'rows' | 'sourceLines'> & {
   /** Item groups: where each added item (parallel to `rows`) came from; falls back to `sourceLines`. */
   itemSourceLines?: TranscriptReference[][];
+  /** Item groups: values Assessment Hero judged on each added item (parallel to `rows`), keyed by column index, with its reason. */
+  itemJudgements?: (Record<number, string> | undefined)[];
   /** Free text that contradicts another source's answer (the model's call in the product) — recorded as a conflict. */
   contradicts?: boolean;
 }>;
@@ -249,7 +251,11 @@ export function applyNutritionFill(
       // An item group has no Accept of its own: every item Assessment Hero added is reviewed individually.
       reviewed: f.itemColumns ? undefined : false,
       itemReviews: f.itemColumns
-        ? (rows ?? []).map((_, i) => ({ reviewed: false, sourceLines: fromRecording?.itemSourceLines?.[i] ?? fromRecording?.sourceLines }))
+        ? (rows ?? []).map((_, i) => ({
+            reviewed: false,
+            sourceLines: fromRecording?.itemSourceLines?.[i] ?? fromRecording?.sourceLines,
+            judgements: fromRecording?.itemJudgements?.[i],
+          }))
         : undefined,
       sourceLines: fromRecording?.sourceLines,
       update,
